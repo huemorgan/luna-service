@@ -39,6 +39,7 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
@@ -53,6 +54,9 @@ from cloud.db import session as db_session
 from cloud.db.models import Agent
 from cloud.gateway import adapters as usage_adapters
 from cloud.gateway import route_catalog
+
+if TYPE_CHECKING:
+    from cloud.gateway.local_agents import LocalAgentPolicy
 
 log = logging.getLogger("gateway.billing")
 
@@ -222,26 +226,46 @@ async def prepare(
     body_json: dict | None,
     agent_id: uuid.UUID,
     catalog: list[dict] | None,
+    local_policy: LocalAgentPolicy | None = None,
 ) -> BillingContext:
     """Pre-upstream billing decision for a managed request. Never raises for
     billing reasons — failures map to mode-appropriate decisions.
 
     The effective mode is per account (039/010): max of the global mode and
     the account's enforcement override. The override map is TTL-cached, so a
-    fully-off deployment with no overrides stays a zero-query fast path."""
+    fully-off deployment with no overrides stays a zero-query fast path.
+
+    ``local_policy`` is passed for a local agent only (a Luna on a user's
+    Mac, whose token its owner can read). Under the default policy
+    (``enforcement == "enforce"``) such a call is metered and decided in
+    enforce mode whatever the global mode and the account's override say, so
+    it never takes the fast path, and a billing-store failure refuses it.
+    The policy also sets the balance floor of the decision and whether a
+    client-declared ``x-luna-context: direct`` is believed. None, which is
+    every hosted agent, changes nothing."""
     mode = billing_mode()
     ctx = BillingContext(mode=mode, agent_id=agent_id, service_slug=service_slug, body=body)
+    force_enforce = local_policy is not None and local_policy.enforcement == "enforce"
     try:
         overrides = await modes.override_map(db)
     except Exception:  # noqa: BLE001 — billing store down; global mode decides
         log.exception("override map load failed — falling back to global mode")
         overrides = {}
-    if mode == "off" and not overrides:
+    if mode == "off" and not overrides and not force_enforce:
         return ctx
+    if force_enforce:
+        # From here on every decision, the failure ones included, is enforce's.
+        mode = "enforce"
+        ctx.mode = mode
 
     ctx.operation_id = f"gw:{uuid.uuid4().hex}"
     headers = request.headers
     ctx.context = "direct" if headers.get("x-luna-context") == "direct" else "agent"
+    if local_policy is not None and not local_policy.honor_direct_context:
+        # The lower margin is not the client's to claim.
+        ctx.context = "agent"
+    # None for a hosted agent: the ledger's own floor applies.
+    overdraft_floor = local_policy.overdraft_floor_credits if local_policy is not None else None
     tenant_call_id = _clean_header(headers.get("x-luna-call-id"))
     # Namespaced by the authenticated agent — tenant-supplied ids are
     # correlation metadata only and can never dedupe or skip a charge.
@@ -262,6 +286,8 @@ async def prepare(
             return ctx
         ctx.account_id = agent.account_id
         mode = modes.combine(mode, overrides.get(agent.account_id))
+        if force_enforce:
+            mode = "enforce"
         ctx.mode = mode
         if mode == "off":
             return ctx
@@ -349,6 +375,7 @@ async def prepare(
                 commercial_pricing_version_id=ctx.commercial_version_id,
                 provider_cost_version_id=ctx.provider_cost_version_id,
                 now=ctx.started_at,
+                overdraft_limit_credits=overdraft_floor,
             )
             ctx.hold_id = hold.id
             await db.commit()
@@ -366,6 +393,7 @@ async def prepare(
                     service=service_slug,
                     sku=ctx.sku,
                     now=ctx.started_at,
+                    overdraft_limit_credits=overdraft_floor,
                 )
             except (ledger.InsufficientBalance, ledger.LimitExceeded) as exc:
                 ctx.would_block = ctx.would_block or exc.code

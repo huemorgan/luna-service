@@ -341,6 +341,45 @@ async def test_authorize_allows_overdraft_until_floor(db_session, account):
 
 
 @pytest.mark.asyncio
+async def test_authorize_with_its_own_overdraft_floor(db_session, account):
+    """The gateway passes a floor for a local agent. It decides that one
+    call only: the same account is still admitted without it."""
+    await ensure_billing_account(db_session, account.id)
+    # Floor 0: a posted balance of 0 is refused, and so is a debt.
+    with pytest.raises(InsufficientBalance) as refused:
+        await authorize(db_session, operation_id="op:0", account_id=account.id,
+                        estimated_credits=1, now=NOW, overdraft_limit_credits=0)
+    assert refused.value.code == "credits_exhausted"
+    assert "floor -0" in str(refused.value)
+    # One credit is enough to be let in, whatever the estimate (overshoot posts as debt).
+    await _grant(db_session, account, 1, "gift:1")
+    await authorize(db_session, operation_id="op:1", account_id=account.id,
+                    estimated_credits=500, now=NOW, overdraft_limit_credits=0)
+    # Floor 30: admitted above -30, refused at -30.
+    await charge(db_session, account_id=account.id, idempotency_key="c:1", credits=30, now=NOW)
+    assert await _wallet(db_session, account.id) == -29
+    await authorize(db_session, operation_id="op:2", account_id=account.id,
+                    estimated_credits=1, now=NOW, overdraft_limit_credits=30)
+    await charge(db_session, account_id=account.id, idempotency_key="c:2", credits=1, now=NOW)
+    with pytest.raises(InsufficientBalance):
+        await authorize(db_session, operation_id="op:3", account_id=account.id,
+                        estimated_credits=1, now=NOW, overdraft_limit_credits=30)
+    with pytest.raises(InsufficientBalance):
+        await authorize(db_session, operation_id="op:4", account_id=account.id,
+                        estimated_credits=1, now=NOW, overdraft_limit_credits=0)
+    # Without the argument (and with None) the module's floor still decides.
+    await authorize(db_session, operation_id="op:5", account_id=account.id,
+                    estimated_credits=1, now=NOW)
+    await authorize(db_session, operation_id="op:6", account_id=account.id,
+                    estimated_credits=1, now=NOW, overdraft_limit_credits=None)
+    # A floor can only be a nonnegative whole number; nothing is opened otherwise.
+    for bad in (-1, 1.5, True, "0"):
+        with pytest.raises(BillingError):
+            await authorize(db_session, operation_id=f"op:bad:{bad}", account_id=account.id,
+                            estimated_credits=1, now=NOW, overdraft_limit_credits=bad)
+
+
+@pytest.mark.asyncio
 async def test_authorize_idempotent_and_conflict(db_session, account):
     await _grant(db_session, account, 100, "gift:1")
     h1 = await authorize(db_session, operation_id="op:1", account_id=account.id,

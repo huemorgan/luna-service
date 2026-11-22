@@ -1275,3 +1275,163 @@ async def test_override_on_other_account_leaves_this_one_off(
     assert await _rows(db_session, BillableEvent) == []
     assert await _rows(db_session, RatedCharge) == []
     assert await _rows(db_session, BillingHold) == []
+
+
+# ── prepare() for a local agent (a Luna on a user's Mac) ─────────────────────
+# The proxy passes the local-agent policy for a local agent and nothing for a
+# hosted one. These call prepare() directly; test_local_agent_gateway.py goes
+# through the proxy.
+
+class _Req:
+    def __init__(self, **headers):
+        self.headers = {"content-type": "application/json", **headers}
+
+
+async def _prepare(db, agent_id, *, headers=None, **kw):
+    return await enforcement.prepare(
+        db, request=_Req(**(headers or {})), service_slug="anthropic", method="POST",
+        path="v1/messages", body=_MSG_BODY.encode(), body_json=json.loads(_MSG_BODY),
+        agent_id=agent_id, catalog=None, **kw,
+    )
+
+
+def _local_policy(**over):
+    from cloud.gateway.local_agents import LocalAgentPolicy
+
+    return LocalAgentPolicy(enabled=True, **over)
+
+
+async def test_prepare_local_policy_meters_and_blocks_while_global_mode_is_off(
+    db_session, sample_agent, monkeypatch,
+):
+    _set_mode(monkeypatch, "off")
+    await _seed_billing_gateway(db_session, sample_agent, credits=0)
+    agent_id, account_id = sample_agent.id, sample_agent.account_id
+
+    # Hosted (no policy): the fast path. Nothing resolved, nothing written.
+    hosted = await _prepare(db_session, agent_id)
+    assert (hosted.mode, hosted.active, hosted.block) == ("off", False, None)
+    assert hosted.operation_id is None and hosted.account_id is None
+    assert await _rows(db_session, BillingHold) == []
+
+    # Same agent row, same empty wallet, with the policy: enforce, floor 0.
+    local = await _prepare(db_session, agent_id, local_policy=_local_policy())
+    assert (local.mode, local.active, local.block) == ("enforce", False, "credits_exhausted")
+    assert local.account_id == account_id
+    assert await _rows(db_session, BillingHold) == []
+
+    await ledger.create_grant(
+        db_session, account_id=account_id, source_type="gift",
+        source_key="test:local", credits=50, visible_category="gift",
+        effective_at=NOW - timedelta(days=1), expires_at=None, now=NOW,
+    )
+    await db_session.commit()
+    funded = await _prepare(db_session, agent_id, local_policy=_local_policy())
+    assert (funded.mode, funded.active, funded.block) == ("enforce", True, None)
+    assert funded.hold_id is not None
+    assert [h.status for h in await _rows(db_session, BillingHold)] == ["open"]
+
+    # The hosted call next to it is still on the fast path.
+    again = await _prepare(db_session, agent_id)
+    assert (again.mode, again.active, again.operation_id) == ("off", False, None)
+
+
+async def test_prepare_local_floor_is_the_policys_not_the_ledgers(
+    db_session, sample_agent, monkeypatch,
+):
+    _set_mode(monkeypatch, "enforce")
+    await _seed_billing_gateway(db_session, sample_agent, credits=0)
+    agent_id, account_id = sample_agent.id, sample_agent.account_id
+    # Hosted in enforce: a balance of 0 is admitted (overdraft floor -2000).
+    assert (await _prepare(db_session, agent_id)).block is None
+    assert (await _prepare(
+        db_session, agent_id, local_policy=_local_policy(),
+    )).block == "credits_exhausted"
+    assert (await _prepare(
+        db_session, agent_id, local_policy=_local_policy(overdraft_floor_credits=5),
+    )).block is None
+
+
+async def test_prepare_local_direct_context_is_ignored_unless_the_policy_honours_it(
+    db_session, sample_agent, monkeypatch,
+):
+    _set_mode(monkeypatch, "observe")
+    await _seed_billing_gateway(db_session, sample_agent)
+    agent_id, account_id = sample_agent.id, sample_agent.account_id
+    direct = {"x-luna-context": "direct"}
+
+    hosted = await _prepare(db_session, agent_id, headers=direct)
+    assert (hosted.context, hosted.margin_micro) == ("direct", 10_000)
+
+    local = await _prepare(db_session, agent_id, headers=direct, local_policy=_local_policy())
+    assert (local.context, local.margin_micro) == ("agent", 20_000)
+
+    honoured = await _prepare(
+        db_session, agent_id, headers=direct,
+        local_policy=_local_policy(honor_direct_context=True),
+    )
+    assert (honoured.context, honoured.margin_micro) == ("direct", 10_000)
+
+    plain = await _prepare(
+        db_session, agent_id, local_policy=_local_policy(honor_direct_context=True),
+    )
+    assert (plain.context, plain.margin_micro) == ("agent", 20_000)
+
+
+async def test_prepare_local_enforcement_account_follows_the_account(
+    db_session, sample_agent, monkeypatch,
+):
+    from cloud.billing import modes
+
+    follow = _local_policy(enforcement="account")
+    _set_mode(monkeypatch, "off")
+    await _seed_billing_gateway(db_session, sample_agent, credits=0)
+    agent_id, account_id = sample_agent.id, sample_agent.account_id
+    off = await _prepare(db_session, agent_id, local_policy=follow)
+    assert (off.mode, off.active, off.block, off.operation_id) == ("off", False, None, None)
+
+    _set_mode(monkeypatch, "observe")
+    observed = await _prepare(db_session, agent_id, local_policy=follow)
+    assert (observed.mode, observed.active, observed.block) == ("observe", True, None)
+
+    # The account's own override to enforce: blocked at the policy's floor.
+    _set_mode(monkeypatch, "off")
+    await modes.set_override(db_session, account_id, "enforce")
+    await db_session.commit()
+    enforced = await _prepare(db_session, agent_id, local_policy=follow)
+    assert (enforced.mode, enforced.block) == ("enforce", "credits_exhausted")
+
+
+async def test_prepare_local_fails_closed_when_billing_is_unavailable(
+    db_session, sample_agent, monkeypatch,
+):
+    """Global mode off: a hosted call never looks at the billing store. A
+    local one must be metered, so a store that cannot answer refuses it."""
+    _set_mode(monkeypatch, "off")
+    await _seed_billing_gateway(db_session, sample_agent)
+    agent_id, account_id = sample_agent.id, sample_agent.account_id
+
+    async def _boom(*a, **k):
+        raise RuntimeError("billing store down")
+
+    monkeypatch.setattr("cloud.billing.rating.resolve_commercial_version", _boom)
+    local = await _prepare(db_session, agent_id, local_policy=_local_policy())
+    assert (local.mode, local.active, local.block) == (
+        "enforce", False, "billing_temporarily_unavailable",
+    )
+    hosted = await _prepare(db_session, agent_id)
+    assert (hosted.mode, hosted.block) == ("off", None)
+
+    # A token that outlived its agent row: refused too, never let through.
+    gone = await _prepare(db_session, uuid.uuid4(), local_policy=_local_policy())
+    assert gone.block == "billing_temporarily_unavailable"
+    assert (await _prepare(db_session, uuid.uuid4())).block is None
+
+    # An unseeded billing store behaves the same way.
+    async def _map_boom(db):
+        raise RuntimeError("no such table")
+
+    monkeypatch.setattr("cloud.billing.modes.override_map", _map_boom)
+    unseeded = await _prepare(db_session, agent_id, local_policy=_local_policy())
+    assert unseeded.block == "billing_temporarily_unavailable"
+    assert (await _prepare(db_session, agent_id)).block is None

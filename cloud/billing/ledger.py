@@ -821,6 +821,7 @@ async def authorize(
     count_toward_limits: bool = True,
     now: datetime | None = None,
     ttl: timedelta = DEFAULT_HOLD_TTL,
+    overdraft_limit_credits: int | None = None,
 ) -> BillingHold:
     """Open a hold. Raises InsufficientBalance when the account is past its
     overdraft floor; per-agent daily/monthly limits still apply.
@@ -829,9 +830,23 @@ async def authorize(
     is above -OVERDRAFT_LIMIT_CREDITS. Holds no longer reserve credits or block
     on exposure — a positive balance is never stranded behind in-flight work.
     The final charge posts in full (into debt) on settle.
+
+    ``overdraft_limit_credits`` replaces the floor for this one call; None
+    (every caller but the gateway acting for a local agent) means the module
+    constant. With 0 a posted balance of 0 is already refused.
     """
     if not isinstance(estimated_credits, int) or isinstance(estimated_credits, bool) or estimated_credits < 0:
         raise BillingError("estimated_credits must be a nonnegative int")
+    if overdraft_limit_credits is None:
+        overdraft_floor = OVERDRAFT_LIMIT_CREDITS
+    elif (
+        not isinstance(overdraft_limit_credits, int)
+        or isinstance(overdraft_limit_credits, bool)
+        or overdraft_limit_credits < 0
+    ):
+        raise BillingError("overdraft_limit_credits must be a nonnegative int")
+    else:
+        overdraft_floor = overdraft_limit_credits
     now = now or _utcnow()
 
     await lock_billing_account(session, account_id)
@@ -863,10 +878,10 @@ async def authorize(
     # in-flight hold never blocks new work, so a positive balance is always
     # usable. The concurrency risk is a bounded overshoot of the floor.
     balance = await posted_balance(session, account_id)
-    if balance <= -OVERDRAFT_LIMIT_CREDITS:
+    if balance <= -overdraft_floor:
         raise InsufficientBalance(
             f"posted balance {balance} at/below overdraft floor "
-            f"-{OVERDRAFT_LIMIT_CREDITS}"
+            f"-{overdraft_floor}"
         )
     overrun = 0  # overrun/exposure concept retired (061)
 
