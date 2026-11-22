@@ -259,6 +259,51 @@ async def test_touch_token_records_last_use(db_session, sample_agent, frozen_now
     assert await touch_token(db_session, "0" * 64) is False
 
 
+def test_touch_due_says_yes_once_per_interval_and_per_token(monkeypatch):
+    at = [5000.0]
+    monkeypatch.setattr(token_svc, "_monotonic", lambda: at[0])
+    token_svc.reset_touch_throttle()
+    one, two = "lsv1-" + "a" * 43, "lsv1-" + "b" * 43
+
+    assert token_svc.touch_due(one) == token_svc._hash(one)
+    assert token_svc.touch_due(one) is None
+    assert token_svc.touch_due(two) == token_svc._hash(two)    # its own interval
+    at[0] += token_svc.TOUCH_INTERVAL_SECONDS - 0.001
+    assert token_svc.touch_due(one) is None
+    at[0] += 0.001
+    assert token_svc.touch_due(one) == token_svc._hash(one)
+    assert token_svc.touch_due(one) is None
+    assert token_svc.TOUCH_INTERVAL_SECONDS == 300.0
+
+    # Only a tenant token is ever tracked.
+    assert token_svc.touch_due("sk-someone-elses-key") is None
+    assert token_svc.touch_due("") is None
+    assert set(token_svc._touched) == {token_svc._hash(one), token_svc._hash(two)}
+
+    token_svc.reset_touch_throttle()
+    assert token_svc.touch_due(one) == token_svc._hash(one)
+
+
+def test_touch_due_map_stays_bounded(monkeypatch):
+    at = [100.0]
+    monkeypatch.setattr(token_svc, "_monotonic", lambda: at[0])
+    monkeypatch.setattr(token_svc, "_TOUCH_MAP_MAX", 5)
+    token_svc.reset_touch_throttle()
+
+    for n in range(5):
+        assert token_svc.touch_due(f"lsv1-old-{n}") is not None
+    at[0] += token_svc.TOUCH_INTERVAL_SECONDS
+    # Full of entries whose interval is over: they go, the new one stays.
+    assert token_svc.touch_due("lsv1-new-0") is not None
+    assert set(token_svc._touched) == {token_svc._hash("lsv1-new-0")}
+    for n in range(1, 5):
+        token_svc.touch_due(f"lsv1-new-{n}")
+    # Full of live entries: forgetting them all costs one early write each.
+    assert token_svc.touch_due("lsv1-new-5") is not None
+    assert len(token_svc._touched) == 1
+    token_svc.reset_touch_throttle()
+
+
 # ── expire_token_by ──────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio

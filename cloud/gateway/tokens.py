@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -229,6 +230,41 @@ async def touch_token(db: AsyncSession, token_hash: str) -> bool:
     row.last_used_at = _now()
     await db.flush()
     return True
+
+
+# How often one process writes a token's ``last_used_at``, at most.
+TOUCH_INTERVAL_SECONDS = 300.0
+_TOUCH_MAP_MAX = 50_000
+_monotonic = time.monotonic  # the throttle's clock; tests patch it
+_touched: dict[str, float] = {}
+
+
+def touch_due(raw: str) -> str | None:
+    """The throttle in front of ``touch_token``: the token's hash when this
+    process has not recorded a use of it in the last
+    ``TOUCH_INTERVAL_SECONDS``, else None. Answering with the hash starts the
+    interval, so the caller is expected to write now; a write that fails is
+    not retried before the next interval. The map is per process: with N
+    workers a token is written at most N times per interval."""
+    if not is_tenant_token(raw):
+        return None
+    now = _monotonic()
+    token_hash = _hash(raw)
+    last = _touched.get(token_hash)
+    if last is not None and now - last < TOUCH_INTERVAL_SECONDS:
+        return None
+    if len(_touched) >= _TOUCH_MAP_MAX:
+        for key in [k for k, at in _touched.items() if now - at >= TOUCH_INTERVAL_SECONDS]:
+            del _touched[key]
+        if len(_touched) >= _TOUCH_MAP_MAX:
+            _touched.clear()
+    _touched[token_hash] = now
+    return token_hash
+
+
+def reset_touch_throttle() -> None:
+    """Forget which tokens were written recently (tests)."""
+    _touched.clear()
 
 
 async def expire_token_by(db: AsyncSession, raw: str, when: datetime) -> datetime | None:

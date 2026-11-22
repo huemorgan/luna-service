@@ -111,13 +111,16 @@ def _reset_local_agent_caches():
 
 @pytest.fixture(autouse=True)
 def _reset_local_limits():
-    """Local agents: the per-device request limiter lives in process memory;
-    empty it around every test so one test's requests never count against
-    another's device."""
+    """Local agents: the per-device request limiter and the throttle of the
+    last-used write live in process memory; empty both around every test so
+    one test's requests never count against another's device."""
     from cloud.gateway import local_limits
+    from cloud.gateway import tokens as gateway_tokens
     local_limits.reset()
+    gateway_tokens.reset_touch_throttle()
     yield
     local_limits.reset()
+    gateway_tokens.reset_touch_throttle()
 
 
 # ── Database ─────────────────────────────────────────────────────────────────
