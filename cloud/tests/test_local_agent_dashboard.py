@@ -479,6 +479,29 @@ async def test_deleting_a_hosted_luna_is_as_before(admin_client, db_session, sam
     assert job.dedupe_key == f"teardown:{sample_agent.id}"
 
 
+# ── Limits ────────────────────────────────────────────────────────────────────
+
+
+async def test_the_existing_limits_endpoint_sets_the_limits_of_a_mac(
+    anon_client, device, stranger, db_session,
+):
+    """PUT /api/billing/limits/{agent_id} is not new and not changed; the
+    dashboard uses it for a Mac as for any Luna of the account."""
+    body = {"daily_limit_credits": 750, "monthly_limit_credits": 9000}
+    r = await stranger.put(f"/api/billing/limits/{device.agent_id}", json=body)
+    assert r.status_code == 404
+    r = await device.owner.put(f"/api/billing/limits/{device.agent_id}", json=body)
+    assert r.status_code == 200, r.text
+
+    limits = {"daily_limit_credits": 750, "monthly_limit_credits": 9000}
+    (mac,) = (await device.owner.get(LIST)).json()["agents"]
+    assert mac["limits"] == limits
+    status = (await anon_client.get(STATUS, headers=device_headers(device.token))).json()
+    assert {k: status["credits"][k] for k in limits} == limits
+    row = await db_session.get(AgentCreditLimit, device.agent_id)
+    assert row.updated_by == device.user_id
+
+
 # ── Admin ─────────────────────────────────────────────────────────────────────
 
 
