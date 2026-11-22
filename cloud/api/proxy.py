@@ -19,6 +19,7 @@ from sqlalchemy import select
 from cloud.auth.session import get_session
 from cloud.db.models import Agent, User
 from cloud.db.session import get_session as get_db_session
+from cloud.gateway import local_agents
 from cloud.observability.error_sink import record_error_event
 
 log = logging.getLogger(__name__)
@@ -68,6 +69,14 @@ def _get_http_client() -> httpx.AsyncClient:
     return _http_client
 
 
+# A Luna on a user's Mac has a slug like any agent but no machine
+# and no hosted web address. Every /a/{slug} entry answers for it without
+# looking for a machine and without waking anything.
+LOCAL_AGENT_FEATURE = "The hosted web address"
+LOCAL_AGENT_DETAIL = "This Luna runs on a Mac. Open the Luna app."
+WS_CLOSE_LOCAL_AGENT = 4409
+
+
 async def _resolve_agent(request: Request, agent_slug: str):
     """Resolve session + agent, verifying the user has access.
 
@@ -112,6 +121,10 @@ async def _try_wake_agent(agent: Agent) -> bool:
     Fail-fast: if the machine no longer exists, marks the agent error and
     returns immediately instead of letting every caller burn a full timeout.
     """
+    if local_agents.is_local(agent):
+        # A Luna on a user's Mac has no machine. Nothing here may ever start
+        # one for it, whatever its row holds.
+        return False
     if not agent.runtime_ref or not os.environ.get("FLY_API_TOKEN"):
         return False
 
@@ -442,6 +455,9 @@ async def luna_ready(request: Request, agent_slug: str):
     tells the page to stop polling and show the reason (plan 067)."""
     _, agent = await _resolve_agent(request, agent_slug)
 
+    if local_agents.is_local(agent):
+        return {"ready": False, "state": "failed", "detail": LOCAL_AGENT_DETAIL}
+
     detail = await _wake_is_hopeless(agent)
     if detail:
         return {"ready": False, "state": "failed", "detail": detail}
@@ -494,6 +510,7 @@ async def _proxy_token_gated_get(
     agent = await _resolve_agent_by_slug(agent_slug)
     if agent is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+    local_agents.refuse_if_local(agent, LOCAL_AGENT_FEATURE)
     if not agent.runtime_ref or agent.status in ("stopped", "error"):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Agent is not running")
     try:
@@ -524,6 +541,7 @@ async def proxy_to_luna(request: Request, agent_slug: str, path: str = ""):
 
     user, agent = await _resolve_agent(request, agent_slug)
 
+    local_agents.refuse_if_local(agent, LOCAL_AGENT_FEATURE)
     if not agent.runtime_ref:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Agent has no runtime")
 
@@ -726,6 +744,11 @@ async def proxy_websocket(websocket: WebSocket, agent_slug: str, path: str):
             await websocket.close(code=4403)
             return
         user_email = user.email
+
+    if local_agents.is_local(agent):
+        # No machine behind this slug: nothing to dial, nothing to wake.
+        await websocket.close(code=WS_CLOSE_LOCAL_AGENT)
+        return
 
     if not agent.internal_url:
         await websocket.close(code=1011)

@@ -27,6 +27,7 @@ from cloud import config
 from cloud.auth.deps import require_admin
 from cloud.db.models import Agent, User
 from cloud.db.session import get_session as get_db_session
+from cloud.gateway import local_agents
 from cloud.scheduler_svc import provision
 
 log = logging.getLogger(__name__)
@@ -172,6 +173,10 @@ async def scheduler_fire_relay(agent_slug: str, request: Request):
             )
         )).scalar_one_or_none()
         if not agent:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown agent")
+        if local_agents.is_local(agent):
+            # A Luna on a user's Mac has no machine to deliver to. The same
+            # answer as for an unknown agent, so the sender stops retrying.
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown agent")
         owner = (await db.execute(
             select(User).where(User.id == agent.creator_id)
