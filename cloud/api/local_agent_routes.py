@@ -429,6 +429,17 @@ async def _link_device(
     # Matched in Python: the test database has no JSON operators.
     device_id = str(body.device_id)
     agent = next((a for a in devices if _local_meta(a).get("device_id") == device_id), None)
+    if agent is not None:
+        # Hold the device's row and read it again. A disconnect or a removal
+        # that was in flight when the list above was read has committed by
+        # the time the lock is granted, and what it wrote has to be seen
+        # here: otherwise the update below leaves its "unlinked" in place
+        # under a freshly minted token, or revives a removed row.
+        await db.refresh(agent, with_for_update=True)
+        if agent.deleted_at is not None:
+            # Removed meanwhile. As after any removal, this Mac is a new device.
+            devices = [a for a in devices if a is not agent]
+            agent = None
     created = agent is None
 
     meta = {
