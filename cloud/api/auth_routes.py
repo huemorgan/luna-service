@@ -9,8 +9,10 @@ import logging
 import re
 import secrets
 from datetime import datetime, timezone
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel
@@ -40,6 +42,69 @@ def _signer(salt: str) -> URLSafeTimedSerializer:
 
 def _pkce_s256(verifier: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+
+
+# ── Luna for Mac sign-in (local agents) ──────────────────────────────────────
+# The Mac app opens /auth/login?client=mac in the default browser and listens
+# on a loopback port for the answer. The answer is a one-time hand-off code
+# bound to the app's PKCE challenge; the app trades it at
+# POST /api/local-agents/link for a per-device gateway token. A Mac never
+# receives a session token, and its code is signed with its own salt, so it
+# cannot be traded at /auth/mobile/token (and an iPhone code cannot link).
+MAC_HANDOFF_SALT = "mac-handoff"
+# The only place a Mac sign-in ever redirects to. The port comes from the
+# signed state, never from a URL the caller supplies.
+MAC_CALLBACK_TEMPLATE = "http://127.0.0.1:{port}/luna/callback"
+_MAC_CHALLENGE_RE = re.compile(r"[A-Za-z0-9_-]{43}")
+_MAC_STATE_RE = re.compile(r"[A-Za-z0-9_-]{22,64}")
+_MAC_PORT_RE = re.compile(r"[0-9]{4,5}")
+
+
+def _mac_port(raw: object) -> int | None:
+    """A loopback port the app may listen on (1024-65535), else None."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        port = raw
+    elif isinstance(raw, str) and _MAC_PORT_RE.fullmatch(raw):
+        port = int(raw)
+    else:
+        return None
+    return port if 1024 <= port <= 65535 else None
+
+
+def _mac_redirect(port: int, **query: str) -> RedirectResponse:
+    """302 to the app's loopback listener. Never carries a session cookie."""
+    return RedirectResponse(
+        f"{MAC_CALLBACK_TEMPLATE.format(port=port)}?{urlencode(query)}",
+        status_code=302,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+async def _mac_policy():
+    """The local-agent policy (30 s cache). Imported here so the web and
+    iPhone paths load exactly what they loaded before."""
+    from cloud.gateway import local_agents
+
+    async with get_db_session() as db:
+        return await local_agents.get_policy(db)
+
+
+def load_mac_handoff(code: str) -> dict | None:
+    """Check a Mac hand-off code: signature, age and shape. Returns its
+    payload ``{"u": user id, "a": account id, "c": PKCE challenge, "j": code
+    id}`` or None. The caller still has to check the verifier against ``c``
+    and that ``j`` was never used."""
+    try:
+        data = _signer(MAC_HANDOFF_SALT).loads(code, max_age=HANDOFF_MAX_AGE)
+    except (BadSignature, SignatureExpired):
+        return None
+    if not isinstance(data, dict):
+        return None
+    if not all(isinstance(data.get(k), str) and data[k] for k in ("u", "a", "c", "j")):
+        return None
+    return data
 
 # 044: current Terms of Service version (its effective date). Every login
 # path shows "By continuing you agree to the Terms" before the OAuth
@@ -106,6 +171,8 @@ async def login(request: Request):
     provider = _get_identity_provider(settings)
     client = request.query_params.get("client", "web")
     challenge = request.query_params.get("challenge", "")
+    if client == "mac":
+        return await _mac_login(request, settings, provider, challenge)
     if client == "ios" and not re.fullmatch(r"[A-Za-z0-9_-]{43}", challenge):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "iOS sign-in needs a PKCE S256 challenge.")
     state = _signer("oauth-state").dumps({
@@ -117,11 +184,110 @@ async def login(request: Request):
     return RedirectResponse(url, status_code=302)
 
 
-@router.get("/auth/google/callback")
-async def google_callback(code: str, state: str):
+async def _mac_login(request: Request, settings: Settings, provider, challenge: str):
+    """Start of a Mac sign-in: validate what the app sent, then go to the IdP
+    with a signed state that carries the challenge, the loopback port and the
+    app's own state nonce."""
+    port = _mac_port(request.query_params.get("port", ""))
+    app_state = request.query_params.get("state", "")
+    if not _MAC_CHALLENGE_RE.fullmatch(challenge):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Mac sign-in needs a PKCE S256 challenge.")
+    if port is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Mac sign-in needs a loopback port.")
+    if not _MAC_STATE_RE.fullmatch(app_state):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Mac sign-in needs a state value.")
+    if not (await _mac_policy()).enabled:
+        return _mac_redirect(port, error="unavailable", state=app_state)
+    state = _signer("oauth-state").dumps({
+        "n": secrets.token_urlsafe(16),
+        "client": "mac",
+        "challenge": challenge,
+        "port": port,
+        "s": app_state,
+    })
+    url = await provider.get_authorization_url(settings.google_redirect_uri, state)
+    return RedirectResponse(url, status_code=302)
+
+
+async def _mac_callback(st: dict, code: str | None, error: str | None):
+    """End of a Mac sign-in. Every outcome is a 302 to the app's loopback
+    listener; none sets a cookie. Nobody the policy does not admit gets an
+    account created here."""
+    port = _mac_port(st.get("port"))
+    app_state = st.get("s")
+    challenge = st.get("challenge")
+    if (
+        port is None
+        or not isinstance(app_state, str) or not _MAC_STATE_RE.fullmatch(app_state)
+        or not isinstance(challenge, str) or not _MAC_CHALLENGE_RE.fullmatch(challenge)
+    ):
+        # A signed state this code would never have issued: no trusted port.
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Sign-in expired or invalid — please try again.")
+
+    def back(reason: str) -> RedirectResponse:
+        return _mac_redirect(port, error=reason, state=app_state)
+
+    if error or not code:
+        return back("cancelled")
+    policy = await _mac_policy()
+    if not policy.enabled:
+        return back("unavailable")
+
+    settings = get_settings()
+    provider = _get_identity_provider(settings)
     try:
-        st = _signer("oauth-state").loads(state, max_age=STATE_MAX_AGE)
-    except (BadSignature, SignatureExpired):
+        user_info = await provider.exchange_code(code, settings.google_redirect_uri)
+    except Exception as exc:  # noqa: BLE001 — any IdP failure is the same answer to the app
+        log.warning("Mac sign-in: code exchange failed (%s)", type(exc).__name__)
+        return back("failed")
+    try:
+        _enforce_email_allowlist(user_info.email)
+    except HTTPException:
+        return back("restricted")
+    if not policy.email_allowed(user_info.email):
+        return back("unavailable")
+    try:
+        user, account = await _upsert_user_and_account(user_info)
+    except Exception:  # noqa: BLE001 — the app is waiting on the loopback port
+        log.exception("Mac sign-in: could not load or create the account")
+        return back("failed")
+
+    handoff = _signer(MAC_HANDOFF_SALT).dumps({
+        "u": str(user.id),
+        "a": str(account.id),
+        "c": challenge,
+        "j": secrets.token_urlsafe(16),  # single use: stored as link_jti at link
+    })
+    return _mac_redirect(port, code=handoff, state=app_state)
+
+
+def _missing_query(*names: str) -> RequestValidationError:
+    """The 422 FastAPI itself gives for required query parameters that are
+    absent. ``code`` became optional for the Mac flow only; the web and iPhone
+    flows keep answering exactly as they did when it was required."""
+    return RequestValidationError([
+        {"type": "missing", "loc": ("query", name), "msg": "Field required", "input": None}
+        for name in names
+    ])
+
+
+@router.get("/auth/google/callback")
+async def google_callback(
+    code: str | None = None, state: str | None = None, error: str | None = None,
+):
+    st = None
+    if state is not None:
+        try:
+            st = _signer("oauth-state").loads(state, max_age=STATE_MAX_AGE)
+        except (BadSignature, SignatureExpired):
+            st = None
+    if isinstance(st, dict) and st.get("client") == "mac":
+        return await _mac_callback(st, code, error)
+
+    missing = [name for name, value in (("code", code), ("state", state)) if value is None]
+    if missing:
+        raise _missing_query(*missing)
+    if st is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Sign-in expired or invalid — please try again.")
     is_ios = st.get("client") == "ios"
     settings = get_settings()

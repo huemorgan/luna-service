@@ -280,3 +280,108 @@ async def anon_client(_patch_db):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
+
+
+# ── Local agents: Mac sign-in helpers ────────────────────────────────────────
+# Shared by test_local_agent_sign_in.py and test_local_agent_link.py.
+
+MAC_VERIFIER = "m" * 64
+MAC_STATE = "s" * 22
+MAC_PORT = 49152
+
+
+def mac_challenge(verifier: str = MAC_VERIFIER) -> str:
+    """PKCE S256 challenge of a verifier, as the Mac app computes it."""
+    import base64
+    import hashlib
+
+    return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+
+
+def mac_login_params(**over) -> dict:
+    """Query of ``/auth/login`` as the Mac app sends it."""
+    return {
+        "client": "mac", "challenge": mac_challenge(), "port": str(MAC_PORT),
+        "state": MAC_STATE, **over,
+    }
+
+
+async def mac_sign_in(http, **over) -> dict:
+    """Run a whole Mac sign-in against the app under test and return the
+    query the browser would deliver to the app's loopback listener
+    (``{"code", "state"}`` or ``{"error", "state"}``), plus ``"location"``."""
+    from urllib.parse import parse_qs, urlsplit
+
+    r = await http.get("/auth/login", params=mac_login_params(**over))
+    assert r.status_code == 302, r.text
+    hop = urlsplit(r.headers["location"])
+    if hop.netloc != "127.0.0.1:%s" % over.get("port", MAC_PORT):
+        # The identity provider sent the browser back to our callback.
+        r = await http.get(hop.path, params=parse_qs(hop.query))
+        assert r.status_code == 302, r.text
+    out = {k: v[0] for k, v in parse_qs(urlsplit(r.headers["location"]).query).items()}
+    out["location"] = r.headers["location"]
+    return out
+
+
+class MacIdentity:
+    """A stand-in identity provider with made-up people. ``person`` is who
+    signs in next; ``fail`` makes the code exchange fail; ``idp_error`` makes
+    the provider send the browser back without a code."""
+
+    def __init__(self):
+        from cloud.auth.identity import UserInfo
+
+        self._user_info = UserInfo
+        self.person = UserInfo(sub="mac-sub-1", email="mac.user@example.com", name="Mac User")
+        self.fail = False
+        self.idp_error: str | None = None
+        self.exchanges = 0
+
+    def sign_in_as(self, sub: str, email: str, name: str | None = None) -> None:
+        self.person = self._user_info(sub=sub, email=email, name=name)
+
+    async def get_authorization_url(self, redirect_uri: str, state: str) -> str:
+        if self.idp_error:
+            return f"{redirect_uri}?error={self.idp_error}&state={state}"
+        return f"{redirect_uri}?code=fake-idp-code&state={state}"
+
+    async def exchange_code(self, code: str, redirect_uri: str):
+        self.exchanges += 1
+        if self.fail:
+            raise RuntimeError("the identity provider said no")
+        return self.person
+
+
+@pytest.fixture
+def mac_identity(monkeypatch):
+    """Replace the identity provider with ``MacIdentity`` for this test."""
+    from cloud.api import auth_routes
+
+    idp = MacIdentity()
+    monkeypatch.setattr(auth_routes, "_get_identity_provider", lambda settings: idp)
+    return idp
+
+
+@pytest_asyncio.fixture
+async def local_agent_policy(db_session: AsyncSession):
+    """``await local_agent_policy(enabled=True, ...)`` stores a policy for
+    local agents (a partial object over the code defaults) and drops the
+    cache, as the admin endpoint does."""
+    from sqlalchemy import select
+
+    from cloud.db.models import AppSetting
+    from cloud.gateway import local_agents
+
+    async def _set(**values) -> None:
+        row = (await db_session.execute(
+            select(AppSetting).where(AppSetting.key == local_agents.SETTINGS_KEY)
+        )).scalar_one_or_none()
+        if row is None:
+            db_session.add(AppSetting(key=local_agents.SETTINGS_KEY, value=values))
+        else:
+            row.value = {**(row.value or {}), **values}
+        await db_session.commit()
+        local_agents.invalidate_policy_cache()
+
+    return _set
