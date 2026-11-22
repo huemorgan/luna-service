@@ -109,6 +109,17 @@ def _reset_local_agent_caches():
     invalidate_agent_kind_cache()
 
 
+@pytest.fixture(autouse=True)
+def _reset_local_limits():
+    """Local agents: the per-device request limiter lives in process memory;
+    empty it around every test so one test's requests never count against
+    another's device."""
+    from cloud.gateway import local_limits
+    local_limits.reset()
+    yield
+    local_limits.reset()
+
+
 # ── Database ─────────────────────────────────────────────────────────────────
 
 @pytest_asyncio.fixture
