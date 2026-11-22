@@ -141,7 +141,11 @@ def test_unknown_stored_key_is_ignored_and_the_rest_is_honoured():
     assert "added_in_a_later_version" not in policy.public_dict()
 
 
-def test_invalid_stored_value_is_not_logged(caplog):
+def test_invalid_stored_value_is_not_logged(caplog, monkeypatch):
+    # The migration tests run Alembic in this process, and Alembic's logging
+    # setup disables every logger that already exists. Switch this one back on
+    # so the test reads the real message whatever ran before it.
+    monkeypatch.setattr(la.log, "disabled", False)
     with caplog.at_level("DEBUG"):
         la.effective_policy({"enabled": True, "allowed_emails": ["canary-not-an-address"]})
     assert "canary-not-an-address" not in caplog.text
