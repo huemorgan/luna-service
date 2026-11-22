@@ -229,7 +229,11 @@ async def _mac_callback(st: dict, code: str | None, error: str | None):
 
     if error or not code:
         return back("cancelled")
-    policy = await _mac_policy()
+    try:
+        policy = await _mac_policy()
+    except Exception:  # noqa: BLE001 — the app is waiting on the loopback port
+        log.exception("Mac sign-in: could not read the local-agent policy")
+        return back("failed")
     if not policy.enabled:
         return back("unavailable")
 

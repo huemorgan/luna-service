@@ -184,6 +184,24 @@ async def test_mac_sign_in_failed_code_exchange(
     assert await _users(db_session) == []
 
 
+async def test_mac_sign_in_answers_failed_when_the_policy_cannot_be_read(
+    anon_client, local_agent_policy, mac_identity, db_session, monkeypatch,
+):
+    await local_agent_policy(enabled=True)
+    r = await anon_client.get("/auth/login", params=mac_login_params())
+    hop = urlsplit(r.headers["location"])
+
+    async def broken():
+        raise RuntimeError("database is away")
+
+    monkeypatch.setattr(auth_routes, "_mac_policy", broken)
+    r = await anon_client.get(hop.path, params=parse_qs(hop.query))
+    assert r.status_code == 302
+    assert r.headers["location"] == f"{CALLBACK}?error=failed&state={MAC_STATE}"
+    assert mac_identity.exchanges == 0
+    assert await _users(db_session) == []
+
+
 async def test_mac_sign_in_restricted_by_the_sign_up_allowlist(
     anon_client, local_agent_policy, mac_identity, db_session, monkeypatch,
 ):
