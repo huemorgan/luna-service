@@ -96,6 +96,19 @@ def _reset_catalog_cache():
     invalidate_catalog_cache()
 
 
+@pytest.fixture(autouse=True)
+def _reset_local_agent_caches():
+    """Local agents: the policy and the per-agent kind are TTL-cached
+    in-process; reset both around every test so one test's policy or agent
+    never leaks into another."""
+    from cloud.gateway.local_agents import invalidate_agent_kind_cache, invalidate_policy_cache
+    invalidate_policy_cache()
+    invalidate_agent_kind_cache()
+    yield
+    invalidate_policy_cache()
+    invalidate_agent_kind_cache()
+
+
 # ── Database ─────────────────────────────────────────────────────────────────
 
 @pytest_asyncio.fixture

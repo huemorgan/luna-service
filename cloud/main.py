@@ -25,6 +25,7 @@ from cloud.api.feedback_agent_routes import router as feedback_agent_router
 from cloud.api.feedback_routes import router as feedback_router
 from cloud.api.service_keys_routes import router as service_keys_router
 from cloud.api.gateway_proxy import router as gateway_proxy_router
+from cloud.api.local_agent_routes import admin_router as local_agent_admin_router
 from cloud.api.plugin_catalog_routes import router as plugin_catalog_router
 from cloud.api.proxy import router as proxy_router
 from cloud.api.relay_routes import router as relay_router
@@ -275,6 +276,8 @@ def create_app() -> FastAPI:
     # cookies, no same-origin dependency (007 amendment).
     app.include_router(stripe_webhook_router)
     app.include_router(gateway_admin_router)
+    # Local agents (a Luna on a user's own Mac): admin policy settings.
+    app.include_router(local_agent_admin_router)
     app.include_router(plugin_catalog_router)
     app.include_router(gateway_agent_router)
     app.include_router(agent_router)
