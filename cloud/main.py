@@ -28,6 +28,7 @@ from cloud.api.gateway_proxy import router as gateway_proxy_router
 from cloud.api.local_agent_routes import admin_router as local_agent_admin_router
 from cloud.api.local_agent_routes import device_router as local_agent_device_router
 from cloud.api.local_agent_routes import link_router as local_agent_link_router
+from cloud.api.local_agent_routes import session_router as local_agent_session_router
 from cloud.api.plugin_catalog_routes import router as plugin_catalog_router
 from cloud.api.proxy import router as proxy_router
 from cloud.api.relay_routes import router as relay_router
@@ -283,9 +284,11 @@ def create_app() -> FastAPI:
     # Local agents: the Mac app ends a sign-in here (hand-off code + PKCE
     # verifier in, per-device gateway token out). No session.
     app.include_router(local_agent_link_router)
-    # Local agents: a Mac asks about itself with its gateway token: status,
-    # config, rotate, unlink. Also served under /proxy, like every agent
-    # router, and before gateway_proxy_router.
+    # Local agents: the dashboard lists, renames and disconnects an account's
+    # Macs (session), and a Mac asks about itself with its gateway token:
+    # status, config, rotate, unlink. The token routes are also served under
+    # /proxy, like every agent router, and before gateway_proxy_router.
+    app.include_router(local_agent_session_router)
     app.include_router(local_agent_device_router)
     app.include_router(local_agent_device_router, prefix="/proxy")
     app.include_router(plugin_catalog_router)

@@ -706,10 +706,20 @@ async def destroy_agent(
         # for the current period stands (no partial-month refund).
         from cloud.billing import hosting as billing_hosting
         from cloud.billing.worker import enqueue as billing_enqueue
+        from cloud.gateway import local_agents
 
+        is_local = local_agents.is_local(agent)
         agent.deleted_at = datetime.now(timezone.utc)
-        agent.status = "stopped"
-        await billing_hosting.end_hosting_for_agent(db, agent.id)
+        if is_local:
+            # A Luna on a user's Mac has no machine to tear down, and its
+            # token is on a computer we do not control: revoke every token in
+            # the same transaction as the tombstone, not later in the queued
+            # job. This also ends its hosting period and leaves the status at
+            # "unlinked" (a local agent is never "stopped").
+            await local_agents.unlink_agent(db, agent)
+        else:
+            agent.status = "stopped"
+            await billing_hosting.end_hosting_for_agent(db, agent.id)
         await billing_enqueue(
             db,
             job_type=billing_hosting.TEARDOWN_JOB,
@@ -717,7 +727,10 @@ async def destroy_agent(
             dedupe_key=f"teardown:{agent.id}",
         )
         await db.commit()
+        deleted_id = agent.id
 
+    if is_local:
+        local_agents.drop_agent_caches(deleted_id)
     return {"ok": True}
 
 

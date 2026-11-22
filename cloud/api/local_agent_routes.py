@@ -16,8 +16,12 @@ After that the Mac holds only its gateway token, and ``/api/agent/local/*``
 is what that token can ask besides the proxy: its own status and credits, its
 configuration, a new token before the old one expires, and to be unlinked.
 
-When a device unlinks, every token it has is revoked in that same
-transaction.
+Dashboard side: ``/api/local-agents`` lets a signed-in member see the Macs of
+the account, rename one and disconnect one. Removing one is the existing
+``DELETE /api/agents/{id}``.
+
+However a device loses its access (unlink, disconnect, removal), every
+token it has is revoked in that same transaction.
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -41,7 +45,7 @@ from cloud.api import auth_routes
 from cloud.api.admin_routes import _audit, _client_ip
 from cloud.api.agent_routes import _make_slug, random_agent_color
 from cloud.api.gateway_agent_routes import _bearer
-from cloud.auth.deps import enforce_same_origin, require_admin
+from cloud.auth.deps import enforce_same_origin, require_active_account, require_admin
 from cloud.billing import grants as billing_grants
 from cloud.billing import hosting as billing_hosting
 from cloud.billing import ledger, rating
@@ -799,3 +803,177 @@ async def unlink_device(
     local_agents.drop_agent_caches(agent_id)
     log.info("local agent unlinked by its device: agent %s, %s token(s) revoked", agent_id, revoked)
     return {"unlinked": True}
+
+
+# ── Dashboard side: the Macs of an account ────────────────────────────────────
+
+# Cookie (or X-Luna-Session) authenticated, so mutations verify Origin/Referer.
+# Scoped to the session's account: a Mac of another account does not exist here.
+session_router = APIRouter(
+    prefix="/api/local-agents",
+    tags=["local-agents"],
+    dependencies=[Depends(enforce_same_origin)],
+)
+
+
+def _not_found() -> HTTPException:
+    return _refusal(404, "not_found", "No such Mac in this account.")
+
+
+async def _own_local_agent(db, account: Account, agent_id: str, *, lock: bool = False) -> Agent:
+    """A local agent of this account that is not deleted, or 404: the same
+    answer for a missing, deleted or hosted agent and for another account's."""
+    try:
+        wanted = uuid.UUID(agent_id)
+    except ValueError:
+        raise _not_found() from None
+    query = select(Agent).where(
+        Agent.id == wanted,
+        Agent.account_id == account.id,
+        Agent.runtime_kind == local_agents.LOCAL_RUNTIME_KIND,
+        Agent.deleted_at.is_(None),
+    )
+    if lock:
+        query = query.with_for_update()
+    agent = (await db.execute(query)).scalar_one_or_none()
+    if agent is None:
+        raise _not_found()
+    return agent
+
+
+async def _last_used_by_agent(db, agent_ids: list[uuid.UUID]) -> dict:
+    """Newest ``last_used_at`` over all tokens an agent ever had, live or not."""
+    if not agent_ids:
+        return {}
+    return dict((await db.execute(
+        select(GatewayTenantToken.agent_id, func.max(GatewayTenantToken.last_used_at))
+        .where(GatewayTenantToken.agent_id.in_(agent_ids))
+        .group_by(GatewayTenantToken.agent_id)
+    )).all())
+
+
+async def dashboard_objects(db, account_id: uuid.UUID, agents: list[Agent], now: datetime) -> list[dict]:
+    """Local agents of one account as the dashboard shows them. ``tokens``
+    holds live tokens only, never a token value; ``usage`` is the device's
+    rated charges of the UTC day and month."""
+    ids = [a.id for a in agents]
+    last_used = await _last_used_by_agent(db, ids)
+    limit_use = await usage_svc.limit_use_by_agent(db, ids, now)
+    today = await usage_svc.charged_credits_by_agent(
+        db, ids, usage_svc.day_start(now), account_id=account_id,
+    )
+    month = await usage_svc.charged_credits_by_agent(
+        db, ids, usage_svc.month_start(now), account_id=account_id,
+    )
+    out = []
+    for agent in agents:
+        meta = _local_meta(agent)
+        use = limit_use[agent.id]
+        out.append({
+            "id": str(agent.id),
+            "name": agent.name,
+            "slug": agent.slug,
+            "status": agent.status,
+            "device": {
+                key: meta.get(key)
+                for key in ("label", "platform", "os_version", "app_version", "arch")
+            },
+            "created_at": local_agents.iso_utc(agent.created_at),
+            "linked_at": meta.get("linked_at"),
+            "last_used_at": local_agents.iso_utc(last_used.get(agent.id)),
+            "tokens": [
+                {
+                    "token_id": gateway_tokens.token_id(t.token_hash),
+                    "label": t.label,
+                    "created_at": local_agents.iso_utc(t.created_at),
+                    "last_used_at": local_agents.iso_utc(t.last_used_at),
+                    "expires_at": local_agents.iso_utc(t.expires_at),
+                }
+                for t in await gateway_tokens.list_live_tokens(db, agent.id)
+            ],
+            "limits": {
+                "daily_limit_credits": use.daily_limit,
+                "monthly_limit_credits": use.monthly_limit,
+            },
+            "usage": {
+                "today_credits": today.get(agent.id, 0),
+                "month_credits": month.get(agent.id, 0),
+            },
+        })
+    return out
+
+
+class RenameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(max_length=256)
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, v: str) -> str:
+        v = _clean_text(v)
+        if not 1 <= len(v) <= MAX_LABEL_CHARS:
+            raise ValueError(f"name must be 1-{MAX_LABEL_CHARS} characters")
+        return v
+
+
+@session_router.get("")
+async def list_local_agents(auth: tuple[User, Account] = Depends(require_active_account)):
+    """The account's Macs, disconnected ones included, oldest first.
+    ``enabled`` and ``limit`` tell the dashboard whether another can be linked."""
+    _, account = auth
+    async with db_session.get_session() as db:
+        policy = await local_agents.get_policy(db)
+        agents = list((await db.execute(
+            select(Agent).where(
+                Agent.account_id == account.id,
+                Agent.runtime_kind == local_agents.LOCAL_RUNTIME_KIND,
+                Agent.deleted_at.is_(None),
+            ).order_by(Agent.created_at, Agent.id)
+        )).scalars().all())
+        return {
+            "enabled": policy.enabled,
+            "limit": policy.cap_for(account.id),
+            "agents": await dashboard_objects(db, account.id, agents, _now()),
+        }
+
+
+@session_router.patch("/{agent_id}")
+async def rename_local_agent(
+    agent_id: str,
+    body: RenameRequest,
+    auth: tuple[User, Account] = Depends(require_active_account),
+):
+    """Rename a Mac. The slug and the labels of its tokens stay. The next
+    sign-in on that Mac sets the name to the label the app sends."""
+    _, account = auth
+    async with db_session.get_session() as db:
+        agent = await _own_local_agent(db, account, agent_id, lock=True)
+        agent.name = body.name
+        await db.commit()
+        return (await dashboard_objects(db, account.id, [agent], _now()))[0]
+
+
+@session_router.post("/{agent_id}/revoke")
+async def revoke_local_agent(
+    agent_id: str,
+    auth: tuple[User, Account] = Depends(require_active_account),
+):
+    """Disconnect a Mac: the same effects as the device unlinking itself.
+    Works whatever the policy says, and again on a Mac already disconnected."""
+    user, account = auth
+    async with db_session.get_session() as db:
+        agent = await _own_local_agent(db, account, agent_id, lock=True)
+        try:
+            revoked = await local_agents.unlink_agent(db, agent, now=_now())
+            await db.commit()
+        except BaseException:
+            await db.rollback()
+            raise
+        revoked_id = agent.id
+    local_agents.drop_agent_caches(revoked_id)
+    log.info(
+        "local agent revoked from the dashboard: agent %s by user %s, %s token(s) revoked",
+        revoked_id, user.id, revoked,
+    )
+    return {"revoked_tokens": revoked, "status": local_agents.STATUS_UNLINKED}
