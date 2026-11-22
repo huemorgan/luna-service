@@ -333,6 +333,65 @@ async def test_list_live_tokens(db_session, sample_agent, admin_user, account, f
     assert await list_live_tokens(db_session, uuid.uuid4()) == []
 
 
+# ── revoke_all_tokens, token_agent_id ────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_revoke_all_tokens_kills_every_token_of_one_agent(
+    db_session, sample_agent, admin_user, account, frozen_now,
+):
+    base = datetime(2030, 6, 1, tzinfo=timezone.utc)
+    frozen_now(base)
+    other = Agent(account_id=account.id, creator_id=admin_user.id, name="Other",
+                  slug="test-account-other", status="running")
+    db_session.add(other)
+    await db_session.flush()
+
+    old = await issue_token(db_session, sample_agent.id)                      # revoked by the next mint
+    live = await issue_token(db_session, sample_agent.id, expires_at=base + timedelta(days=1))
+    grace = await issue_token(db_session, sample_agent.id, revoke_existing=False,
+                              expires_at=base + timedelta(seconds=30))
+    expired = await issue_token(db_session, sample_agent.id, revoke_existing=False,
+                                expires_at=base - timedelta(days=1))
+    theirs = await issue_token(db_session, other.id)
+    await db_session.commit()
+    first_revocation = (await _row(db_session, old)).revoked_at
+
+    frozen_now(base + timedelta(seconds=5))
+    # Three rows change: the two live ones and the expired one. The row that
+    # was revoked before keeps its own time.
+    assert await token_svc.revoke_all_tokens(db_session, sample_agent.id) == 3
+    await db_session.commit()
+
+    for raw in (old, live, grace, expired):
+        assert await verify_token(db_session, raw) is None
+        assert (await inspect_token(db_session, raw)).revoked is True
+    assert (await _row(db_session, old)).revoked_at == first_revocation
+    assert await list_live_tokens(db_session, sample_agent.id) == []
+    # Another agent's token is not touched.
+    assert await verify_token(db_session, theirs) == other.id
+
+    assert await token_svc.revoke_all_tokens(db_session, sample_agent.id) == 0
+    assert await token_svc.revoke_all_tokens(db_session, uuid.uuid4()) == 0
+
+
+@pytest.mark.asyncio
+async def test_token_agent_id_names_the_agent_whatever_the_token_state(
+    db_session, sample_agent, frozen_now,
+):
+    base = datetime(2030, 6, 1, tzinfo=timezone.utc)
+    frozen_now(base)
+    revoked = await issue_token(db_session, sample_agent.id)
+    expired = await issue_token(db_session, sample_agent.id, expires_at=base - timedelta(days=1))
+    live = await issue_token(db_session, sample_agent.id, revoke_existing=False)
+    await db_session.commit()
+
+    for raw in (revoked, expired, live):
+        assert await token_svc.token_agent_id(db_session, raw) == sample_agent.id
+    assert await token_svc.token_agent_id(db_session, "lsv1-nobody-issued-this") is None
+    assert await token_svc.token_agent_id(db_session, "sk-not-a-tenant-token") is None
+    assert await token_svc.token_agent_id(db_session, "") is None
+
+
 # ── Schema bookkeeping (no database needed) ──────────────────────────────────
 
 def test_new_columns_are_excluded_from_the_legacy_fingerprint():

@@ -134,6 +134,24 @@ async def revoke_other_tokens(db: AsyncSession, agent_id: uuid.UUID, keep_raw: s
     return revoked
 
 
+async def revoke_all_tokens(db: AsyncSession, agent_id: uuid.UUID) -> int:
+    """Revoke every unrevoked token of the agent, expired ones included.
+    Returns how many rows changed. This is what ends a local agent's access
+    (unlink, revoke, delete): from the caller's commit on, no token of the
+    agent verifies. The caller commits."""
+    now = _now()
+    rows = (await db.execute(
+        select(GatewayTenantToken).where(
+            GatewayTenantToken.agent_id == agent_id,
+            GatewayTenantToken.revoked_at.is_(None),
+        )
+    )).scalars().all()
+    for t in rows:
+        t.revoked_at = now
+    await db.flush()
+    return len(rows)
+
+
 async def revoke_raw_token(db: AsyncSession, raw: str) -> None:
     """Revoke one token by raw value — cleanup for a token that was issued but
     never delivered to a machine."""
@@ -161,6 +179,19 @@ async def verify_token(db: AsyncSession, token: str) -> uuid.UUID | None:
     if row is None or _is_expired(row.expires_at, _now()):
         return None
     return row.agent_id
+
+
+async def token_agent_id(db: AsyncSession, raw: str) -> uuid.UUID | None:
+    """The agent a presented token belongs to, whatever the token's state;
+    None when the value is not a tenant token or no row matches. It reads one
+    column and loads no row, so a caller can lock the agent first and judge
+    the token afterwards on fresh data. Never a substitute for
+    ``verify_token``."""
+    if not is_tenant_token(raw):
+        return None
+    return (await db.execute(
+        select(GatewayTenantToken.agent_id).where(GatewayTenantToken.token_hash == _hash(raw))
+    )).scalar_one_or_none()
 
 
 async def inspect_token(db: AsyncSession, raw: str) -> TokenInfo | None:
