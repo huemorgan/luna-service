@@ -8,13 +8,16 @@ ask of it:
   ``rate_limit_burst`` of the local-agent policy);
 - a count of proxied requests that are still open
   (``max_concurrent_requests``);
-- a second, fixed bucket for the device's own ``/api/agent/local/*`` routes.
+- a second, fixed bucket for the device's own ``/api/agent/local/*`` routes
+  and for what it asks of ``/api/agent/gateway/*``.
 
 Everything is keyed by the agent id, so all tokens of a device share one
 allowance. Nothing is stored: with N workers the effective ceiling is up to N
 times the setting, and a restart starts every device with a full bucket.
 
-Hosted agents never come here.
+The proxy and ``/api/agent/gateway/*`` never come here for a hosted agent.
+The ``/api/agent/local/*`` routes count the agent a presented token belongs
+to before they know its kind; a hosted agent's token is refused there anyway.
 
 Every function is synchronous and never awaits, so within one event loop a
 check and the change that follows it cannot be interleaved.

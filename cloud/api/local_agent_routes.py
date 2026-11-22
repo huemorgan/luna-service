@@ -55,7 +55,7 @@ from cloud.billing.models import AgentCreditLimit
 from cloud.billing.stripe_gateway import payments_enabled_for
 from cloud.db import session as db_session
 from cloud.db.models import Account, Agent, GatewayTenantToken, Membership, User
-from cloud.gateway import local_agents
+from cloud.gateway import local_agents, local_limits
 from cloud.gateway import tokens as gateway_tokens
 
 log = logging.getLogger(__name__)
@@ -615,7 +615,14 @@ async def _device_auth(
     """Authenticate a device by its gateway token, or raise the refusal that
     tells the app why: 401 ``token_missing``, ``token_unknown``,
     ``token_revoked``, ``token_expired``, ``local_agents_disabled``,
-    ``agent_unlinked``; 403 ``not_a_local_agent``, ``account_unavailable``.
+    ``agent_unlinked``; 403 ``not_a_local_agent``, ``account_unavailable``;
+    429 ``rate_limited`` with ``Retry-After``.
+
+    The four device routes share one request bucket per device (60 a minute,
+    apart from the proxy's). It is counted first, for the agent the token
+    belongs to whether or not the token is still good, so a Mac that keeps
+    asking with a dead token is bounded too. A token nobody issued belongs to
+    no agent and is not counted.
 
     ``lock`` is for the routes that change the device's tokens: the agent row
     is locked first and the token judged afterwards, so two of them cannot
@@ -626,9 +633,20 @@ async def _device_auth(
     if not raw:
         raise _refusal(401, "token_missing", "No device credential was sent.")
 
-    if lock:
-        owner_id = await gateway_tokens.token_agent_id(db, raw)
-        if owner_id is not None:
+    owner_id = await gateway_tokens.token_agent_id(db, raw)
+    if owner_id is not None:
+        wait = local_limits.check_device_routes(owner_id)
+        if wait is not None:
+            raise HTTPException(
+                429,
+                detail={
+                    "code": "rate_limited",
+                    "message": "This Mac is asking too often. Try again shortly.",
+                    "retry_after": wait,
+                },
+                headers={"Retry-After": str(wait)},
+            )
+        if lock:
             await db.execute(select(Agent.id).where(Agent.id == owner_id).with_for_update())
 
     agent_id = await gateway_tokens.verify_token(db, raw)

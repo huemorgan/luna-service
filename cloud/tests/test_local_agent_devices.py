@@ -683,3 +683,103 @@ async def test_device_routes_never_accept_a_session(anon_client, device, session
             **device.headers, "X-Luna-Session": device.token,
         })
         assert r.status_code == 401, path
+
+
+# ── The request bucket of the device routes ──────────────────────────────────
+
+@pytest.fixture
+def limiter_clock(monkeypatch):
+    """A clock for the limiter that only moves when told to."""
+    from cloud.gateway import local_limits
+
+    at = [9000.0]
+    monkeypatch.setattr(local_limits, "_monotonic", lambda: at[0])
+
+    def _advance(seconds: float) -> None:
+        at[0] += seconds
+    return _advance
+
+
+async def test_the_four_routes_share_one_bucket_of_sixty_a_minute(
+    anon_client, device, limiter_clock,
+):
+    from cloud.gateway import local_limits
+
+    for n in range(local_limits.DEVICE_ROUTES_BURST):
+        r = await _call(anon_client, (STATUS, CONFIG)[n % 2], device.token)
+        assert r.status_code == 200, r.text
+
+    for route in ROUTES:
+        r = await _call(anon_client, route, device.token)
+        assert r.status_code == 429, route
+        assert r.headers["retry-after"] == "1"
+        assert r.json() == {"detail": {
+            "code": "rate_limited",
+            "message": "This Mac is asking too often. Try again shortly.",
+            "retry_after": 1,
+        }}
+
+    # One a second from then on; the refused rotate and unlink did nothing:
+    # the token the Mac holds is still the good one.
+    limiter_clock(1)
+    assert (await _call(anon_client, STATUS, device.token)).status_code == 200
+    assert (await _call(anon_client, STATUS, device.token)).status_code == 429
+    limiter_clock(0.5)
+    assert (await _call(anon_client, CONFIG, device.token)).status_code == 429
+    limiter_clock(0.5)
+    assert (await _call(anon_client, CONFIG, device.token)).status_code == 200
+
+    # A minute of silence fills the bucket, and no more than the bucket.
+    limiter_clock(3600)
+    for _ in range(local_limits.DEVICE_ROUTES_BURST):
+        assert (await _call(anon_client, STATUS, device.token)).status_code == 200
+    assert (await _call(anon_client, STATUS, device.token)).status_code == 429
+
+
+async def test_the_bucket_is_per_device_and_apart_from_the_proxys(
+    anon_client, device, limiter_clock,
+):
+    from cloud.gateway import local_limits
+
+    other = await mac_link(anon_client, device_id=str(uuid.uuid4()), label="Second Mac")
+    assert other.status_code == 200, other.text
+    other_token = other.json()["credential"]["token"]
+    assert uuid.UUID(other.json()["agent"]["id"]) != device.agent_id
+
+    for _ in range(local_limits.DEVICE_ROUTES_BURST):
+        assert (await _call(anon_client, STATUS, device.token)).status_code == 200
+    assert (await _call(anon_client, STATUS, device.token)).status_code == 429
+    # The other Mac of the same account is not held back …
+    assert (await _call(anon_client, STATUS, other_token)).status_code == 200
+    # … and neither are this Mac's calls through the proxy.
+    slot = local_limits.acquire(device.agent_id, per_minute=60, burst=5, max_concurrent=1)
+    assert isinstance(slot, local_limits.Slot)
+
+
+async def test_a_dead_token_counts_in_its_devices_bucket_and_an_unknown_one_in_none(
+    anon_client, device, limiter_clock,
+):
+    from cloud.gateway import local_limits
+
+    again = await mac_link(anon_client)          # the same Mac signs in again
+    assert again.status_code == 200, again.text
+    fresh = again.json()["credential"]["token"]
+
+    for _ in range(local_limits.DEVICE_ROUTES_BURST):
+        r = await _call(anon_client, STATUS, device.token)
+        assert r.status_code == 401 and r.json()["detail"]["code"] == "token_revoked"
+    r = await _call(anon_client, STATUS, device.token)
+    assert r.status_code == 429 and r.json()["detail"]["code"] == "rate_limited"
+    # One device, one bucket: its good token waits too.
+    assert (await _call(anon_client, STATUS, fresh)).status_code == 429
+    limiter_clock(1)
+    assert (await _call(anon_client, STATUS, fresh)).status_code == 200
+
+    # A token nobody issued belongs to no device.
+    for _ in range(local_limits.DEVICE_ROUTES_BURST + 10):
+        r = await _call(anon_client, STATUS, "lsv1-" + "u" * 43)
+        assert r.status_code == 401 and r.json()["detail"]["code"] == "token_unknown"
+    # Nor does a request with no token at all.
+    for _ in range(local_limits.DEVICE_ROUTES_BURST + 10):
+        r = await _call(anon_client, STATUS)
+        assert r.status_code == 401 and r.json()["detail"]["code"] == "token_missing"
