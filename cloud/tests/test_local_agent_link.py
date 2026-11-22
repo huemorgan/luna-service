@@ -106,7 +106,9 @@ async def test_link_creates_a_local_agent_and_returns_token_and_config(
     assert r.status_code == 200, r.text
     out = r.json()
 
-    assert set(out) == {"created", "agent", "account", "credential", "config", "billing", "urls"}
+    assert set(out) == {
+        "created", "agent", "account", "credential", "config", "credits", "billing", "urls",
+    }
     assert out["created"] is True
     assert r.headers["cache-control"] == "no-store"
     assert "set-cookie" not in r.headers
@@ -125,7 +127,7 @@ async def test_link_creates_a_local_agent_and_returns_token_and_config(
         "local": {
             "device_id": DEVICE_A, "label": "Studio MacBook", "platform": "macos",
             "os_version": "15.4", "app_version": "0.1.0", "arch": "arm64",
-            "linked_at": "2026-11-22T10:00:00Z",
+            "linked_at": "2026-11-22T10:00:00Z", "linked_by": str(user.id),
         },
         "gateway": {"monthly_request_cap": 20000},
     }
@@ -140,6 +142,14 @@ async def test_link_creates_a_local_agent_and_returns_token_and_config(
         "email": "mac.user@example.com", "user_name": "Mac User",
     }
     assert out["billing"] == {"mode": "enforce", "payments_enabled": False}
+    # What the Mac may spend, the object GET /api/agent/local/status returns
+    # (test_local_agent_devices.py covers its numbers and states).
+    assert set(out["credits"]) == {
+        "balance_credits", "today_credits", "month_credits", "account_today_credits",
+        "daily_limit_credits", "monthly_limit_credits", "daily_resets_at", "monthly_resets_at",
+        "low_balance_credits", "state", "usd_per_credit",
+    }
+    assert out["credits"]["daily_limit_credits"] == 200
     assert out["urls"] == {
         "buy_credits": "http://localhost:8100/dashboard/billing",
         "manage": "http://localhost:8100/dashboard",

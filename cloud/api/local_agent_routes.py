@@ -11,6 +11,13 @@ app (``/auth/login?client=mac``) plus the PKCE verifier, creates or re-links
 the device's agent row and returns the device's gateway token, once, together
 with the configuration a local Luna needs. It never returns a session token
 and never a real provider key.
+
+After that the Mac holds only its gateway token, and ``/api/agent/local/*``
+is what that token can ask besides the proxy: its own status and credits, its
+configuration, a new token before the old one expires, and to be unlinked.
+
+When a device unlinks, every token it has is revoked in that same
+transaction.
 """
 
 from __future__ import annotations
@@ -19,10 +26,12 @@ import hmac
 import logging
 import unicodedata
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -31,16 +40,17 @@ from cloud import config as cloud_config
 from cloud.api import auth_routes
 from cloud.api.admin_routes import _audit, _client_ip
 from cloud.api.agent_routes import _make_slug, random_agent_color
+from cloud.api.gateway_agent_routes import _bearer
 from cloud.auth.deps import enforce_same_origin, require_admin
 from cloud.billing import grants as billing_grants
 from cloud.billing import hosting as billing_hosting
 from cloud.billing import ledger, rating
+from cloud.billing import usage as usage_svc
 from cloud.billing.models import AgentCreditLimit
 from cloud.billing.stripe_gateway import payments_enabled_for
 from cloud.db import session as db_session
 from cloud.db.models import Account, Agent, GatewayTenantToken, Membership, User
 from cloud.gateway import local_agents
-from cloud.gateway import policy as gateway_policy
 from cloud.gateway import tokens as gateway_tokens
 
 log = logging.getLogger(__name__)
@@ -182,7 +192,7 @@ def agent_object(agent: Agent) -> dict:
 
 def account_object(account: Account, user: User | None = None) -> dict:
     """The account a device is linked to. ``user`` is the person who signed
-    in; only link knows it, so only link passes it."""
+    in on that device; ``email`` and ``user_name`` are theirs."""
     out = {"id": str(account.id), "slug": account.slug, "name": account.name}
     if user is not None:
         out["email"] = user.email
@@ -238,6 +248,74 @@ def urls_object() -> dict:
         "buy_credits": f"{base}/dashboard/billing",
         "manage": f"{base}/dashboard",
         "usage": f"{base}/dashboard/usage",
+    }
+
+
+# 1 credit = $0.01, public by design (same constant as /api/public/pricing).
+USD_PER_CREDIT = 0.01
+
+
+def credits_state(
+    *,
+    balance: int,
+    today: int,
+    month: int,
+    daily_limit: int | None,
+    monthly_limit: int | None,
+    policy: local_agents.LocalAgentPolicy,
+) -> str:
+    """What stands between this device and its next call, first match wins:
+    ``exhausted``, ``daily_limit``, ``monthly_limit``, ``low``, ``ok``. It is
+    what the app shows; the gateway decides each call on its own."""
+    if balance <= -policy.overdraft_floor_credits:
+        return "exhausted"
+    if daily_limit is not None and today >= daily_limit:
+        return "daily_limit"
+    if monthly_limit is not None and month >= monthly_limit:
+        return "monthly_limit"
+    if balance <= policy.low_balance_credits:
+        return "low"
+    return "ok"
+
+
+async def credits_object(
+    db, agent: Agent, policy: local_agents.LocalAgentPolicy, now: datetime,
+) -> dict:
+    """Balance, spend and limits as one device sees them.
+
+    ``today_credits`` and ``month_credits`` are this device's rated charges
+    of the UTC day and month; ``account_today_credits`` is every agent of the
+    account. ``state`` also looks at the limit meter (settled credits plus
+    open holds, what the gateway compares with a limit), so it never says
+    ``ok`` while that meter is already at the limit."""
+    day, month = usage_svc.day_start(now), usage_svc.month_start(now)
+    today = (await usage_svc.charged_credits_by_agent(
+        db, [agent.id], day, account_id=agent.account_id,
+    )).get(agent.id, 0)
+    this_month = (await usage_svc.charged_credits_by_agent(
+        db, [agent.id], month, account_id=agent.account_id,
+    )).get(agent.id, 0)
+    use = (await usage_svc.limit_use_by_agent(db, [agent.id], now))[agent.id]
+    balance = int(await ledger.posted_balance(db, agent.account_id))
+    return {
+        "balance_credits": balance,
+        "today_credits": today,
+        "month_credits": this_month,
+        "account_today_credits": await usage_svc.account_charged_credits(db, agent.account_id, day),
+        "daily_limit_credits": use.daily_limit,
+        "monthly_limit_credits": use.monthly_limit,
+        "daily_resets_at": local_agents.iso_utc(usage_svc.next_day_start(now)),
+        "monthly_resets_at": local_agents.iso_utc(usage_svc.next_month_start(now)),
+        "low_balance_credits": policy.low_balance_credits,
+        "state": credits_state(
+            balance=balance,
+            today=max(today, use.daily_used),
+            month=max(this_month, use.monthly_used),
+            daily_limit=use.daily_limit,
+            monthly_limit=use.monthly_limit,
+            policy=policy,
+        ),
+        "usd_per_credit": USD_PER_CREDIT,
     }
 
 
@@ -340,6 +418,9 @@ async def _link_device(
         "app_version": body.app_version,
         "arch": body.arch,
         "linked_at": local_agents.iso_utc(now),
+        # Who signed in on this Mac last. A device answers "who am I signed
+        # in as" from this; the row's creator is whoever linked it first.
+        "linked_by": str(user.id),
     }
     cap = policy.monthly_request_cap
 
@@ -483,16 +564,238 @@ async def link_local_agent(body: LinkRequest, response: Response):
             "account": account_object(account, user),
             "credential": credential_object(info, policy, raw=raw),
             "config": config,
+            "credits": await credits_object(db, agent, policy, now),
             "billing": await billing_object(db, account.id, policy),
             "urls": urls_object(),
         }
         agent_id, token_id = agent.id, info.token_id
 
-    gateway_policy.invalidate_policy_cache(agent_id)
-    local_agents.invalidate_agent_kind_cache(agent_id)
+    local_agents.drop_agent_caches(agent_id)
     # Ids only: never the token, never an address.
     log.info(
         "local agent linked: agent %s account %s created=%s token %s",
         agent_id, account.id, created, token_id,
     )
     return result
+
+
+# ── Device side: what the gateway token can ask ───────────────────────────────
+
+# No session here either. The caller is a Mac that holds a gateway token, and
+# the token is all it holds: these routes answer about that one device only.
+# Also served under /proxy (see main.py), because a Luna's gateway base URL
+# ends in /proxy.
+device_router = APIRouter(prefix="/api/agent/local", tags=["local-agents-device"])
+
+
+@dataclass
+class DeviceAuth:
+    """A device token that passed every check, and what it belongs to."""
+
+    raw: str
+    info: gateway_tokens.TokenInfo
+    agent: Agent
+    account: Account | None
+    policy: local_agents.LocalAgentPolicy
+
+
+async def _device_auth(
+    db,
+    authorization: str | None,
+    x_token: str | None,
+    *,
+    lock: bool = False,
+    leaving: bool = False,
+) -> DeviceAuth:
+    """Authenticate a device by its gateway token, or raise the refusal that
+    tells the app why: 401 ``token_missing``, ``token_unknown``,
+    ``token_revoked``, ``token_expired``, ``local_agents_disabled``,
+    ``agent_unlinked``; 403 ``not_a_local_agent``, ``account_unavailable``.
+
+    ``lock`` is for the routes that change the device's tokens: the agent row
+    is locked first and the token judged afterwards, so two of them cannot
+    interleave. ``leaving`` is for unlink: giving access up must work when the
+    feature is switched off, when the account is suspended and when the row
+    is already unlinked, so only the token itself and the kind are checked."""
+    raw = _bearer(authorization, x_token)
+    if not raw:
+        raise _refusal(401, "token_missing", "No device credential was sent.")
+
+    if lock:
+        owner_id = await gateway_tokens.token_agent_id(db, raw)
+        if owner_id is not None:
+            await db.execute(select(Agent.id).where(Agent.id == owner_id).with_for_update())
+
+    agent_id = await gateway_tokens.verify_token(db, raw)
+    info = await gateway_tokens.inspect_token(db, raw)
+    if info is None:
+        raise _refusal(401, "token_unknown", "This credential is not known. Sign in again.")
+    if info.revoked:
+        raise _refusal(401, "token_revoked", "This Mac was disconnected. Sign in again.")
+    if info.expired:
+        raise _refusal(401, "token_expired", "This credential has expired. Sign in again.")
+    if agent_id is None:
+        # verify_token is the authority; it and the description disagree.
+        raise _refusal(401, "token_unknown", "This credential is not known. Sign in again.")
+
+    agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
+    if agent is None:
+        raise _refusal(401, "token_unknown", "This credential is not known. Sign in again.")
+    if not local_agents.is_local(agent):
+        raise _refusal(403, "not_a_local_agent", "This credential does not belong to a Mac.")
+
+    policy = await local_agents.get_policy(db)
+    account = (await db.execute(
+        select(Account).where(Account.id == agent.account_id)
+    )).scalar_one_or_none()
+    if leaving:
+        return DeviceAuth(raw=raw, info=info, agent=agent, account=account, policy=policy)
+
+    if not policy.enabled:
+        raise _refusal(401, "local_agents_disabled", "Luna on a Mac is not available right now.")
+    if agent.deleted_at is not None or agent.status != local_agents.STATUS_LINKED:
+        raise _refusal(401, "agent_unlinked", "This Mac is no longer linked. Sign in again.")
+    if account is None or account.status != "active":
+        raise _refusal(403, "account_unavailable", "This account is not available.")
+    return DeviceAuth(raw=raw, info=info, agent=agent, account=account, policy=policy)
+
+
+async def _linked_user(db, agent: Agent) -> User | None:
+    """The person who signed in on this Mac: whoever linked it last, or for a
+    row from before that was recorded, whoever linked it first."""
+    for candidate in (_local_meta(agent).get("linked_by"), agent.creator_id):
+        try:
+            user_id = uuid.UUID(str(candidate))
+        except ValueError:
+            continue
+        user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+        if user is not None:
+            return user
+    return None
+
+
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    """``If-None-Match`` against one strong ETag. Accepts a list, a weak
+    prefix, ``*``, and the value without its quotes."""
+    if not if_none_match:
+        return False
+    for part in if_none_match.split(","):
+        tag = part.strip()
+        if tag.startswith("W/"):
+            tag = tag[2:]
+        if tag in ("*", etag, etag.strip('"')):
+            return True
+    return False
+
+
+@device_router.get("/status")
+async def device_status(
+    response: Response,
+    authorization: str | None = Header(default=None),
+    x_luna_gateway_token: str | None = Header(default=None),
+):
+    """Who this Mac is signed in as, what it may spend and whether its
+    configuration changed. Reads only."""
+    response.headers["Cache-Control"] = "no-store"
+    async with db_session.get_session() as db:
+        auth = await _device_auth(db, authorization, x_luna_gateway_token)
+        now = _now()
+        credential = credential_object(auth.info, auth.policy)
+        credential["last_used_at"] = local_agents.iso_utc(auth.info.last_used_at)
+        bundle = await local_agents.build_local_bundle(db, auth.agent, auth.policy)
+        return {
+            "agent": agent_object(auth.agent),
+            "account": account_object(auth.account, await _linked_user(db, auth.agent)),
+            "credential": credential,
+            "credits": await credits_object(db, auth.agent, auth.policy, now),
+            "billing": await billing_object(db, auth.account.id, auth.policy),
+            "config_version": bundle["version"],
+            "urls": urls_object(),
+            "server_time": local_agents.iso_utc(now),
+        }
+
+
+@device_router.get("/config")
+async def device_config(
+    authorization: str | None = Header(default=None),
+    x_luna_gateway_token: str | None = Header(default=None),
+    if_none_match: str | None = Header(default=None),
+):
+    """The configuration bundle, with its version as the ETag. A request that
+    already has this version gets 304 and no body."""
+    async with db_session.get_session() as db:
+        auth = await _device_auth(db, authorization, x_luna_gateway_token)
+        bundle = await local_agents.build_local_bundle(db, auth.agent, auth.policy)
+    etag = f'"{bundle["version"]}"'
+    # The app revalidates every time; nothing in between may keep a copy.
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if _etag_matches(if_none_match, etag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse({"config": bundle}, headers=headers)
+
+
+@device_router.post("/rotate")
+async def rotate_device_token(
+    response: Response,
+    authorization: str | None = Header(default=None),
+    x_luna_gateway_token: str | None = Header(default=None),
+):
+    """A new token with the full lifetime. The token that asked stays valid
+    for ``rotate_grace_seconds`` more, so a Mac that loses this answer can ask
+    again; every other token of the device is revoked. At most two tokens of
+    a device are alive at any time."""
+    # The answer carries a credential.
+    response.headers["Cache-Control"] = "no-store"
+    async with db_session.get_session() as db:
+        auth = await _device_auth(db, authorization, x_luna_gateway_token, lock=True)
+        policy, now = auth.policy, _now()
+        try:
+            await gateway_tokens.revoke_other_tokens(db, auth.agent.id, auth.raw)
+            previous_expires_at = await gateway_tokens.expire_token_by(
+                db, auth.raw, now + timedelta(seconds=policy.rotate_grace_seconds),
+            )
+            raw = await gateway_tokens.issue_token(
+                db, auth.agent.id,
+                revoke_existing=False,
+                label=auth.agent.name,
+                expires_at=now + timedelta(days=policy.token_ttl_days),
+            )
+            info = await gateway_tokens.inspect_token(db, raw)
+            await db.commit()
+        except BaseException:
+            await db.rollback()
+            raise
+        result = {
+            "credential": credential_object(info, policy, raw=raw),
+            "previous_token_expires_at": local_agents.iso_utc(previous_expires_at),
+        }
+        agent_id, old_id, new_id = auth.agent.id, auth.info.token_id, info.token_id
+    # Ids only: never a token.
+    log.info("local agent token rotated: agent %s token %s -> %s", agent_id, old_id, new_id)
+    return result
+
+
+@device_router.post("/unlink")
+async def unlink_device(
+    response: Response,
+    authorization: str | None = Header(default=None),
+    x_luna_gateway_token: str | None = Header(default=None),
+):
+    """Sign this Mac out: every token of the device is revoked, the token that
+    asked included, and the device shows as disconnected. Its row, limits and
+    usage history stay. A second call finds its token revoked and gets 401."""
+    response.headers["Cache-Control"] = "no-store"
+    async with db_session.get_session() as db:
+        auth = await _device_auth(
+            db, authorization, x_luna_gateway_token, lock=True, leaving=True,
+        )
+        agent_id = auth.agent.id
+        try:
+            revoked = await local_agents.unlink_agent(db, auth.agent, now=_now())
+            await db.commit()
+        except BaseException:
+            await db.rollback()
+            raise
+    local_agents.drop_agent_caches(agent_id)
+    log.info("local agent unlinked by its device: agent %s, %s token(s) revoked", agent_id, revoked)
+    return {"unlinked": True}

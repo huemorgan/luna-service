@@ -10,6 +10,7 @@ proxy and the same ledger as a hosted Luna. This module owns:
   kill switch;
 - small helpers shared by the routes: ``is_local``, ``agent_kind_cached``,
   ``refuse_if_local``, ``iso_utc``;
+- ``unlink_agent``, the one way a local agent loses its access;
 - ``build_local_bundle``, the only producer of configuration for a local
   agent. It never returns a real provider key.
 
@@ -44,7 +45,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cloud import config as cloud_config
+from cloud.billing import hosting as billing_hosting
 from cloud.db.models import Agent, AppSetting, GatewayService
+from cloud.gateway import policy as gateway_policy
+from cloud.gateway import tokens as gateway_tokens
 from cloud.gateway.keys import has_active_key
 from cloud.provisioning.image_defaults import resolved_default_config
 from cloud.provisioning.model_catalog import (
@@ -454,6 +458,33 @@ def refuse_if_local(agent: Any, feature: str) -> None:
                 "message": f"{feature} is not available for a Luna running on a Mac.",
             },
         )
+
+
+async def unlink_agent(db: AsyncSession, agent: Agent, *, now: datetime | None = None) -> int:
+    """End a local agent's access, in the caller's transaction: revoke every
+    token it has, mark the row unlinked and end its hosting period if it has
+    one. The row, its limits and its usage history stay, so the same Mac can
+    sign in again. Returns how many tokens were revoked.
+
+    Unlink from the app, revoke from the dashboard or by an admin, and delete
+    all go through here. Token checks are not cached, so from the caller's
+    commit on no token of the agent is accepted anywhere. The caller commits
+    and then calls ``drop_agent_caches``."""
+    if not is_local(agent):
+        raise ValueError("unlink_agent is for local agents only")
+    revoked = await gateway_tokens.revoke_all_tokens(db, agent.id)
+    agent.status = STATUS_UNLINKED
+    await billing_hosting.end_hosting_for_agent(db, agent.id, now=now)
+    await db.flush()
+    return revoked
+
+
+def drop_agent_caches(agent_id: uuid.UUID) -> None:
+    """After a commit that linked, unlinked, revoked or deleted a local
+    agent: forget what this process cached about it (its kind and status, and
+    its gateway guardrail)."""
+    gateway_policy.invalidate_policy_cache(agent_id)
+    invalidate_agent_kind_cache(agent_id)
 
 
 def iso_utc(dt: datetime | None) -> str | None:
