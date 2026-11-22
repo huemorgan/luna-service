@@ -26,6 +26,7 @@ from cloud.api.feedback_routes import router as feedback_router
 from cloud.api.service_keys_routes import router as service_keys_router
 from cloud.api.gateway_proxy import router as gateway_proxy_router
 from cloud.api.local_agent_routes import admin_router as local_agent_admin_router
+from cloud.api.local_agent_routes import link_router as local_agent_link_router
 from cloud.api.plugin_catalog_routes import router as plugin_catalog_router
 from cloud.api.proxy import router as proxy_router
 from cloud.api.relay_routes import router as relay_router
@@ -278,6 +279,9 @@ def create_app() -> FastAPI:
     app.include_router(gateway_admin_router)
     # Local agents (a Luna on a user's own Mac): admin policy settings.
     app.include_router(local_agent_admin_router)
+    # Local agents: the Mac app ends a sign-in here (hand-off code + PKCE
+    # verifier in, per-device gateway token out). No session.
+    app.include_router(local_agent_link_router)
     app.include_router(plugin_catalog_router)
     app.include_router(gateway_agent_router)
     app.include_router(agent_router)
