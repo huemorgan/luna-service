@@ -26,6 +26,7 @@ from cloud.auth.deps import enforce_same_origin, require_active_account
 from cloud.billing import assignments as assignments_svc
 from cloud.billing import coupons as coupons_svc
 from cloud.billing import ledger
+from cloud.billing import usage as usage_svc
 from cloud.billing.coupons import CouponError
 from cloud.billing.grants import account_config, is_trial_account
 from cloud.billing.hosting import hosting_price
@@ -33,7 +34,6 @@ from cloud.billing.models import (
     AccountBalanceProjection,
     AgentCreditLimit,
     AgentHostingPeriod,
-    AgentLimitPeriod,
     BillableEvent,
     CommercialPricingVersion,
     CreditGrant,
@@ -529,28 +529,13 @@ async def usage_summary(
     since, until = _range_bounds(range, start, end)
     now = _utcnow()
     async with get_db_session() as db:
-        total = (
-            await db.execute(
-                select(func.coalesce(func.sum(RatedCharge.credits), 0)).where(
-                    RatedCharge.account_id == account.id,
-                    RatedCharge.created_at >= since,
-                    RatedCharge.created_at < until,
-                )
-            )
-        ).scalar_one()
-        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        today_used, month_used = [
-            (
-                await db.execute(
-                    select(func.coalesce(func.sum(RatedCharge.credits), 0)).where(
-                        RatedCharge.account_id == account.id,
-                        RatedCharge.created_at >= s,
-                    )
-                )
-            ).scalar_one()
-            for s in (today_start, month_start)
-        ]
+        total = await usage_svc.account_charged_credits(db, account.id, since, until)
+        today_used = await usage_svc.account_charged_credits(
+            db, account.id, usage_svc.day_start(now),
+        )
+        month_used = await usage_svc.account_charged_credits(
+            db, account.id, usage_svc.month_start(now),
+        )
 
         # Daily trend inside the range. func.date works on both Postgres and
         # the SQLite test harness (date_trunc is PG-only).
@@ -577,41 +562,24 @@ async def usage_summary(
         # Per-Luna usage + limit progress (hosting excluded by design: hosting
         # holds/charges never enter limit periods).
         agents = await _account_agents(db, account.id)
-        limits = {
-            l.agent_id: l for l in (
-                await db.execute(
-                    select(AgentCreditLimit).where(
-                        AgentCreditLimit.agent_id.in_([a.id for a in agents] or [uuid.uuid4()])
-                    )
-                )
-            ).scalars().all()
-        }
+        limit_use = await usage_svc.limit_use_by_agent(db, [a.id for a in agents], now)
         per_luna = []
         for a in agents:
-            lim = limits.get(a.id)
-            usage_rows = (
-                await db.execute(
-                    select(AgentLimitPeriod).where(
-                        AgentLimitPeriod.agent_id == a.id,
-                        AgentLimitPeriod.period_end > now,
-                    )
-                )
-            ).scalars().all()
-            cur = {r.period_kind: r for r in usage_rows}
+            use = limit_use[a.id]
             per_luna.append({
                 "agent_id": str(a.id),
                 "agent_name": a.name,
                 "daily": {
-                    "used_credits": (cur["daily"].settled_credits + cur["daily"].open_exposure_credits) if "daily" in cur else 0,
-                    "limit_credits": lim.daily_limit_credits if lim else None,
-                    "resets_at": cur["daily"].period_end.isoformat() if "daily" in cur else None,
+                    "used_credits": use.daily_used,
+                    "limit_credits": use.daily_limit,
+                    "resets_at": use.daily_resets_at.isoformat() if use.daily_resets_at else None,
                 },
                 "monthly": {
-                    "used_credits": (cur["monthly"].settled_credits + cur["monthly"].open_exposure_credits) if "monthly" in cur else 0,
-                    "limit_credits": lim.monthly_limit_credits if lim else None,
-                    "resets_at": cur["monthly"].period_end.isoformat() if "monthly" in cur else None,
+                    "used_credits": use.monthly_used,
+                    "limit_credits": use.monthly_limit,
+                    "resets_at": use.monthly_resets_at.isoformat() if use.monthly_resets_at else None,
                 },
-                "warning_threshold_pct": lim.warning_threshold_pct if lim else None,
+                "warning_threshold_pct": use.warning_threshold_pct,
             })
         await db.commit()
         return {

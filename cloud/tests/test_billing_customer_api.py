@@ -268,6 +268,80 @@ async def test_usage_summary_totals_and_per_luna(admin_client, db_session, accou
     assert luna["warning_threshold_pct"] == 80
 
 
+async def test_usage_summary_per_luna_covers_every_live_luna(
+    admin_client, db_session, account, admin_user, sample_agent,
+):
+    """Whole shape of today, month and per_luna: a Luna with both limits and
+    both current periods, one with a limit and no period, one with nothing,
+    and neither an ended period nor a deleted Luna."""
+    from cloud.db.models import Agent
+
+    await _seed(db_session)
+    await _seed_usage(db_session, sample_agent.id)
+    now = datetime.now(timezone.utc)
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    month = day.replace(day=1)
+    # A charge from last month counts for the range, not for today or the month.
+    old = _charge_row("call-old", 500)
+    old.created_at = month - timedelta(days=2)
+    db_session.add(old)
+
+    def _luna(name, **over):
+        return Agent(account_id=account.id, creator_id=admin_user.id, name=name,
+                     slug=f"test-account-{name.lower()}", status="running", **over)
+
+    limited, plain = _luna("Limited", created_at=now + timedelta(seconds=1)), _luna(
+        "Plain", created_at=now + timedelta(seconds=2))
+    gone = _luna("Gone", created_at=now + timedelta(seconds=3), deleted_at=now)
+    db_session.add_all([limited, plain, gone])
+    await db_session.flush()
+    db_session.add_all([
+        AgentCreditLimit(agent_id=sample_agent.id, daily_limit_credits=75,
+                         monthly_limit_credits=800, warning_threshold_pct=80),
+        AgentCreditLimit(agent_id=limited.id, daily_limit_credits=10),
+        AgentCreditLimit(agent_id=gone.id, daily_limit_credits=1),
+        AgentLimitPeriod(agent_id=sample_agent.id, period_kind="daily", period_start=day,
+                         period_end=day + timedelta(days=1), settled_credits=70,
+                         open_exposure_credits=5),
+        AgentLimitPeriod(agent_id=sample_agent.id, period_kind="monthly", period_start=month,
+                         period_end=month + timedelta(days=32), settled_credits=300,
+                         open_exposure_credits=7),
+        # Yesterday's period is over: not reported.
+        AgentLimitPeriod(agent_id=sample_agent.id, period_kind="daily",
+                         period_start=day - timedelta(days=1), period_end=day,
+                         settled_credits=999),
+    ])
+    await db_session.commit()
+
+    body = (await admin_client.get("/api/billing/usage/summary?range=28d")).json()
+    assert body["today_credits"] == 75
+    assert body["month_credits"] == 75
+    assert body["used_credits"] == 575
+    daily_end, monthly_end = day + timedelta(days=1), month + timedelta(days=32)
+    assert body["per_luna"] == [
+        {
+            "agent_id": str(sample_agent.id), "agent_name": "Test Agent",
+            "daily": {"used_credits": 75, "limit_credits": 75,
+                      "resets_at": daily_end.replace(tzinfo=None).isoformat()},
+            "monthly": {"used_credits": 307, "limit_credits": 800,
+                        "resets_at": monthly_end.replace(tzinfo=None).isoformat()},
+            "warning_threshold_pct": 80,
+        },
+        {
+            "agent_id": str(limited.id), "agent_name": "Limited",
+            "daily": {"used_credits": 0, "limit_credits": 10, "resets_at": None},
+            "monthly": {"used_credits": 0, "limit_credits": None, "resets_at": None},
+            "warning_threshold_pct": None,
+        },
+        {
+            "agent_id": str(plain.id), "agent_name": "Plain",
+            "daily": {"used_credits": 0, "limit_credits": None, "resets_at": None},
+            "monthly": {"used_credits": 0, "limit_credits": None, "resets_at": None},
+            "warning_threshold_pct": None,
+        },
+    ]
+
+
 async def test_usage_range_validation(admin_client, db_session):
     await _seed(db_session)
     assert (await admin_client.get("/api/billing/usage/summary?range=bogus")).status_code == 400
