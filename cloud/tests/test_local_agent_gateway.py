@@ -22,7 +22,7 @@ from starlette.responses import StreamingResponse
 from cloud.api import gateway_proxy
 from cloud.billing import ledger, rating
 from cloud.billing import worker as billing_worker
-from cloud.billing.models import BillableEvent, BillingHold, RatedCharge
+from cloud.billing.models import AgentHostingPeriod, BillableEvent, BillingHold, RatedCharge
 from cloud.billing.seed import seed_billing
 from cloud.db.models import (
     Account,
@@ -426,6 +426,40 @@ async def test_an_unknown_route_is_sku_unpriced(anon_client, db_session, link, u
     assert r.status_code == 402
     assert r.json()["error"]["code"] == "sku_unpriced"
     assert upstream.calls == []
+    assert local_limits.in_flight(mac.agent_id) == 0
+
+
+async def test_a_mac_whose_hosting_payment_is_due_is_blocked_whatever_the_global_mode(
+    anon_client, db_session, link, upstream,
+):
+    """Only a policy with ``hosting_fee: "standard"`` creates such a period;
+    with it, forced enforcement blocks the Mac as it blocks a hosted agent
+    of an account in enforce mode."""
+    mac = await link(credits=100)
+    db_session.add(AgentHostingPeriod(
+        agent_id=mac.agent_id, account_id=mac.account_id,
+        starts_at=NOW - timedelta(days=30), ends_at=NOW, price_credits=999,
+        state="payment_due",
+    ))
+    await db_session.commit()
+    r = await _call(anon_client, mac.token)
+    assert r.status_code == 402
+    assert r.json()["error"]["code"] == "hosting_payment_due"
+    assert upstream.calls == []
+    assert local_limits.in_flight(mac.agent_id) == 0
+
+
+async def test_a_free_metadata_route_stays_free_for_a_mac_with_no_credits(
+    anon_client, db_session, link, upstream,
+):
+    mac = await link(credits=0)
+    r = await anon_client.get("/proxy/anthropic/v1/models", headers={"x-api-key": mac.token})
+    assert r.status_code == 200
+    assert len(upstream.calls) == 1 and upstream.calls[0]["headers"]["x-api-key"] == POOL_KEY
+    assert await _rows(db_session, BillingHold) == []
+    assert await _rows(db_session, RatedCharge) == []
+    # Free of charge, not free of the limits.
+    assert upstream.in_flight == [1]
     assert local_limits.in_flight(mac.agent_id) == 0
 
 
