@@ -1,6 +1,7 @@
-"""The dashboard's side of local agents: list, rename and revoke under
-/api/local-agents, and delete through DELETE /api/agents/{id}. What they
-share: the token on the Mac dies in the request that disconnects it."""
+"""The dashboard's and the admin's side of local agents: list, rename and
+revoke under /api/local-agents, delete through DELETE /api/agents/{id}, and
+the admin list and revoke under /api/admin/local-agents. What they share: the
+token on the Mac dies in the request that disconnects it."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from sqlalchemy import select
 from cloud.billing import hosting, ledger
 from cloud.billing.models import AgentCreditLimit, AgentHostingPeriod, BillingJob
 from cloud.billing.seed import seed_billing
-from cloud.db.models import Account, Agent, GatewayTenantToken, Membership, User
+from cloud.db.models import Account, Agent, AuditLog, GatewayTenantToken, Membership, User
 from cloud.gateway import local_agents as la
 from cloud.gateway import tokens
 from cloud.tests.conftest import (
@@ -31,6 +32,7 @@ pytestmark = pytest.mark.asyncio
 NOW = datetime(2026, 11, 22, 10, 0, 0, tzinfo=timezone.utc)
 DAY = datetime(2026, 11, 22, tzinfo=timezone.utc)
 LIST = "/api/local-agents"
+ADMIN = "/api/admin/local-agents"
 STATUS = "/api/agent/local/status"
 OTHER_DEVICE = "9b2f6a55-0d3c-4a43-8f55-1f1f4a3e7c21"
 NOT_FOUND = {"detail": {"code": "not_found", "message": "No such Mac in this account."}}
@@ -475,3 +477,113 @@ async def test_deleting_a_hosted_luna_is_as_before(admin_client, db_session, sam
     assert agent.deleted_at is not None and agent.status == "stopped"
     (job,) = (await db_session.execute(select(BillingJob))).scalars().all()
     assert job.dedupe_key == f"teardown:{sample_agent.id}"
+
+
+# ── Admin ─────────────────────────────────────────────────────────────────────
+
+
+async def test_admin_list_shows_the_macs_of_every_account(
+    anon_client, admin_client, device, clock, mac_identity, db_session, sample_agent,
+):
+    await ledger.ensure_billing_account(db_session, device.account_id)
+    (row,) = (await db_session.execute(select(GatewayTenantToken))).scalars().all()
+    row.last_used_at = NOW + timedelta(minutes=3)
+    db_session.add_all(billed_call(device.account_id, device.agent_id, "op-1", 40, DAY + timedelta(hours=1)))
+    db_session.add_all(billed_call(device.account_id, device.agent_id, "op-2", 9, DAY - timedelta(hours=1)))
+    await db_session.commit()
+
+    clock(NOW + timedelta(minutes=5))
+    mac_identity.sign_in_as("mac-sub-2", "second.person@example.com", "Second Person")
+    second = (await mac_link(anon_client, device_id=OTHER_DEVICE, label="Mac mini")).json()
+    third = (await mac_link(anon_client, device_id=str(uuid.uuid4()), label="Old Mac")).json()
+    gone = await _agent(db_session, uuid.UUID(third["agent"]["id"]))
+    gone.deleted_at = NOW
+    await db_session.commit()
+    assert (await admin_client.post(f"{ADMIN}/{second['agent']['id']}/revoke")).status_code == 200
+
+    r = await admin_client.get(ADMIN)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert set(out) == {"agents", "total"} and out["total"] == 2      # no hosted, no deleted
+    assert out["agents"] == [                                          # newest first
+        {
+            "id": second["agent"]["id"], "account_id": second["account"]["id"],
+            "account_slug": "second-person", "name": "Mac mini", "status": "unlinked",
+            "label": "Mac mini", "last_used_at": None, "today_credits": 0, "live_tokens": 0,
+        },
+        {
+            "id": str(device.agent_id), "account_id": str(device.account_id),
+            "account_slug": "mac-user", "name": "Studio MacBook", "status": "linked",
+            "label": "Studio MacBook", "last_used_at": "2026-11-22T10:03:00Z",
+            "today_credits": 40, "live_tokens": 1,
+        },
+    ]
+    assert "lsv1-" not in r.text
+
+    page = (await admin_client.get(ADMIN, params={"limit": 1, "offset": 1})).json()
+    assert (page["total"], [a["name"] for a in page["agents"]]) == (2, ["Studio MacBook"])
+    assert (await admin_client.get(ADMIN, params={"limit": 0})).status_code == 422
+
+
+async def test_admin_revoke_disconnects_a_mac_of_any_account_and_is_audited(
+    anon_client, admin_client, admin_user, device, db_session,
+):
+    assert await _device_status(anon_client, device.token) == (200, None)
+    r = await admin_client.post(f"{ADMIN}/{device.agent_id}/revoke")
+    assert (r.status_code, r.json()) == (200, {"revoked_tokens": 1, "status": "unlinked"})
+    assert await _device_status(anon_client, device.token) == (401, "token_revoked")
+    assert await tokens.verify_token(db_session, device.token) is None
+    assert (await _agent(db_session, device.agent_id)).status == "unlinked"
+
+    r = await admin_client.post(f"{ADMIN}/{device.agent_id}/revoke")
+    assert (r.status_code, r.json()) == (200, {"revoked_tokens": 0, "status": "unlinked"})
+
+    rows = (await db_session.execute(
+        select(AuditLog).where(AuditLog.action == "local_agents.revoked").order_by(AuditLog.created_at)
+    )).scalars().all()
+    assert len(rows) == 2
+    first = rows[0]
+    assert (first.actor_user_id, first.target, first.account_id) == (
+        admin_user.id, str(device.agent_id), device.account_id,
+    )
+    assert first.metadata_ == {"revoked_tokens": 1}
+    assert (first.before_state, first.after_state) == ({"status": "linked"}, {"status": "unlinked"})
+    assert rows[1].before_state == {"status": "unlinked"}
+
+
+async def test_admin_revoke_reaches_a_deleted_mac(admin_client, device, db_session):
+    """A tombstone whose token somehow survived can still be switched off."""
+    agent = await _agent(db_session, device.agent_id)
+    agent.deleted_at = NOW
+    await db_session.commit()
+    r = await admin_client.post(f"{ADMIN}/{device.agent_id}/revoke")
+    assert (r.status_code, r.json()["revoked_tokens"]) == (200, 1)
+    assert await tokens.verify_token(db_session, device.token) is None
+
+
+@pytest.mark.parametrize("which", ["hosted", "unknown", "not-a-uuid"])
+async def test_admin_revoke_is_404_for_anything_but_a_local_agent(
+    admin_client, db_session, sample_agent, which,
+):
+    token = await tokens.issue_token(db_session, sample_agent.id)
+    await db_session.commit()
+    target = {"hosted": str(sample_agent.id), "unknown": str(uuid.uuid4())}.get(which, which)
+    r = await admin_client.post(f"{ADMIN}/{target}/revoke")
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "not_found"
+    assert await tokens.verify_token(db_session, token) == sample_agent.id
+    assert (await _agent(db_session, sample_agent.id)).status == "running"
+    assert (await db_session.execute(select(AuditLog))).scalars().all() == []
+
+
+async def test_admin_endpoints_are_for_admins(anon_client, regular_client, admin_client, device, db_session):
+    for http, expected in ((anon_client, 401), (regular_client, 403), (device.owner, 403)):
+        assert (await http.get(ADMIN)).status_code == expected
+        assert (await http.post(f"{ADMIN}/{device.agent_id}/revoke")).status_code == expected
+    r = await anon_client.get(ADMIN, headers=device_headers(device.token))
+    assert r.status_code == 401
+    r = await admin_client.post(
+        f"{ADMIN}/{device.agent_id}/revoke", headers={"Origin": "https://evil.example"},
+    )
+    assert r.status_code == 403
+    assert await tokens.verify_token(db_session, device.token) == device.agent_id
+    assert (await db_session.execute(select(AuditLog))).scalars().all() == []

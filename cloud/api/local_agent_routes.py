@@ -3,7 +3,8 @@
 Admin side: read and change the policy that governs local agents. The policy
 is one ``app_settings`` row; see ``cloud/gateway/local_agents.py`` for the keys,
 their defaults and their bounds. The feature is off until an admin sets
-``enabled`` to true here.
+``enabled`` to true here. An admin can also list the Macs of every account
+and disconnect one.
 
 Device side: ``POST /api/local-agents/link`` ends a sign-in from the Luna for
 Mac app. It takes the one-time hand-off code the browser brought back to the
@@ -20,8 +21,8 @@ Dashboard side: ``/api/local-agents`` lets a signed-in member see the Macs of
 the account, rename one and disconnect one. Removing one is the existing
 ``DELETE /api/agents/{id}``.
 
-However a device loses its access (unlink, disconnect, removal), every
-token it has is revoked in that same transaction.
+However a device loses its access (unlink, disconnect, removal, admin
+revoke), every token it has is revoked in that same transaction.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
@@ -975,5 +976,94 @@ async def revoke_local_agent(
     log.info(
         "local agent revoked from the dashboard: agent %s by user %s, %s token(s) revoked",
         revoked_id, user.id, revoked,
+    )
+    return {"revoked_tokens": revoked, "status": local_agents.STATUS_UNLINKED}
+
+
+# ── Admin side: every Mac, and the off switch for one ─────────────────────────
+
+
+@admin_router.get("")
+async def admin_list_local_agents(
+    limit: int = Query(500, ge=1, le=2000),
+    offset: int = Query(0, ge=0),
+    admin: User = Depends(require_admin),
+):
+    """Local agents of every account, newest first; deleted ones are left
+    out. ``today_credits`` is the device's rated charges of the UTC day."""
+    async with db_session.get_session() as db:
+        scope = (
+            Agent.runtime_kind == local_agents.LOCAL_RUNTIME_KIND,
+            Agent.deleted_at.is_(None),
+        )
+        total = (await db.execute(select(func.count(Agent.id)).where(*scope))).scalar_one()
+        rows = (await db.execute(
+            select(Agent, Account.slug)
+            .join(Account, Account.id == Agent.account_id)
+            .where(*scope)
+            .order_by(Agent.created_at.desc(), Agent.id)
+            .limit(limit).offset(offset)
+        )).all()
+        ids = [agent.id for agent, _ in rows]
+        last_used = await _last_used_by_agent(db, ids)
+        today = await usage_svc.charged_credits_by_agent(db, ids, usage_svc.day_start(_now()))
+        agents = [
+            {
+                "id": str(agent.id),
+                "account_id": str(agent.account_id),
+                "account_slug": account_slug,
+                "name": agent.name,
+                "status": agent.status,
+                "label": _local_meta(agent).get("label"),
+                "last_used_at": local_agents.iso_utc(last_used.get(agent.id)),
+                "today_credits": today.get(agent.id, 0),
+                "live_tokens": len(await gateway_tokens.list_live_tokens(db, agent.id)),
+            }
+            for agent, account_slug in rows
+        ]
+    return {"agents": agents, "total": int(total)}
+
+
+@admin_router.post("/{agent_id}/revoke")
+async def admin_revoke_local_agent(
+    agent_id: str,
+    request: Request,
+    admin: User = Depends(require_admin),
+):
+    """Disconnect one Mac of any account: the same effects as the device
+    unlinking itself. Audited. 404 for an agent that is not a local agent."""
+    ip = _client_ip(request)
+    try:
+        wanted = uuid.UUID(agent_id)
+    except ValueError:
+        raise _refusal(404, "not_found", "No such local agent.") from None
+    async with db_session.get_session() as db:
+        agent = (await db.execute(
+            select(Agent).where(
+                Agent.id == wanted,
+                Agent.runtime_kind == local_agents.LOCAL_RUNTIME_KIND,
+            ).with_for_update()
+        )).scalar_one_or_none()
+        if agent is None:
+            raise _refusal(404, "not_found", "No such local agent.")
+        before = agent.status
+        try:
+            revoked = await local_agents.unlink_agent(db, agent, now=_now())
+            await _audit(
+                db, action="local_agents.revoked", actor=admin, actor_ip=ip,
+                target=str(agent.id), account_id=agent.account_id,
+                metadata={"revoked_tokens": revoked},
+                before_state={"status": before},
+                after_state={"status": local_agents.STATUS_UNLINKED},
+            )
+            await db.commit()
+        except BaseException:
+            await db.rollback()
+            raise
+        revoked_id = agent.id
+    local_agents.drop_agent_caches(revoked_id)
+    log.info(
+        "local agent revoked by admin %s: agent %s, %s token(s) revoked",
+        admin.id, revoked_id, revoked,
     )
     return {"revoked_tokens": revoked, "status": local_agents.STATUS_UNLINKED}
