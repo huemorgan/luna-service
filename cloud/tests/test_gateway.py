@@ -306,6 +306,66 @@ async def test_proxy_invalid_token_401_never_reaches_upstream(anon_client, db_se
     assert upstream == []
 
 
+async def test_proxy_dead_hosted_token_401_body_and_one_critical_event_each(
+    anon_client, db_session, sample_agent, upstream, _reset_error_sink,
+):
+    """What a hosted machine with a dead token gets, pinned: the exact 401
+    body, nothing sent upstream, and one critical gateway_auth event per
+    request, for a revoked token as for an unknown one."""
+    await _add_service(db_session)
+    await _add_key(db_session, "echo-test", value="REAL-G1")
+    revoked = await issue_token(db_session, sample_agent.id)
+    await issue_token(db_session, sample_agent.id)  # revokes the first
+    await db_session.commit()
+
+    for n, token in enumerate((revoked, "lsv1-" + "x" * 43), start=1):
+        r = await anon_client.get("/proxy/echo-test/x", headers={"x-api-key": token})
+        assert r.status_code == 401
+        assert r.json() == {"detail": "Invalid tenant token"}
+        assert "retry-after" not in r.headers
+        events = (await db_session.execute(select(ErrorEvent))).scalars().all()
+        assert len(events) == n
+        assert {(e.kind, e.severity, e.source, e.agent_id) for e in events} == {
+            ("gateway_auth", "critical", "service", None),
+        }
+        assert events[-1].context["route"] == "/proxy/echo-test"
+        assert "Invalid tenant token on gateway service 'echo-test'" in events[-1].message
+    assert upstream == []
+    assert (await db_session.execute(select(UsageEvent))).scalars().all() == []
+
+
+async def test_proxy_hosted_token_is_never_limited_and_never_marked_used(
+    anon_client, db_session, sample_agent, upstream, monkeypatch,
+):
+    """A hosted machine has no request limit at the gateway and nothing
+    writes its token's last_used_at: 250 calls in a row, 20 of them at once,
+    all served."""
+    import asyncio
+
+    async def _noop(key_id):
+        return None
+
+    monkeypatch.setattr("cloud.api.gateway_proxy._mark_key_used_bg", _noop)
+    await _add_service(db_session)
+    await _add_key(db_session, "echo-test", value="REAL-G1")
+    token = await issue_token(db_session, sample_agent.id)
+    await db_session.commit()
+
+    for _ in range(230):
+        r = await anon_client.get("/proxy/echo-test/v1/things", headers={"x-api-key": token})
+        assert r.status_code == 200
+        assert "retry-after" not in r.headers
+    burst = await asyncio.gather(*[
+        anon_client.get("/proxy/echo-test/v1/things", headers={"x-api-key": token})
+        for _ in range(20)
+    ])
+    assert [r.status_code for r in burst] == [200] * 20
+    assert len(upstream) == 250
+
+    row = (await db_session.execute(select(GatewayTenantToken))).scalar_one()
+    assert row.last_used_at is None and row.expires_at is None and row.revoked_at is None
+
+
 async def test_proxy_unknown_or_disabled_service_404(anon_client, db_session, sample_agent, upstream):
     r = await anon_client.get("/proxy/nope/x", headers={"x-api-key": "anything"})
     assert r.status_code == 404
