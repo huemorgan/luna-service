@@ -52,6 +52,7 @@ POST_BASELINE_COLUMNS: dict[str, set[str]] = {
     "agents": {"deleted_at", "chat_previews"},  # 0004, 0022
     "users": {"tos_version", "tos_accepted_at"},  # 0009
     "relay_deliveries": {"target_path"},  # 0016
+    "gateway_tenant_tokens": {"label", "last_used_at", "expires_at", "link_jti"},  # 0023
 }
 
 

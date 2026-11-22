@@ -250,14 +250,33 @@ class GatewayKey(Base):
 
 
 class GatewayTenantToken(Base):
-    """Tenant tokens (lsv1-…) injected into machines. Hash at rest only."""
+    """Tenant tokens (lsv1-…) injected into machines. Hash at rest only.
+
+    Local agents: a token minted for a Luna running on a user's own Mac also
+    carries a device label, an expiry and the id of the sign-in hand-off code
+    that minted it. Tokens of hosted machines leave all four columns NULL,
+    which means "no label, never expires".
+    """
 
     __tablename__ = "gateway_tenant_tokens"
+    __table_args__ = (
+        # A sign-in hand-off code mints at most one token. NULLs (hosted and
+        # rotated tokens) are exempt.
+        Index("uq_gateway_tenant_tokens_link_jti", "link_jti", unique=True),
+    )
 
     token_hash: Mapped[str] = mapped_column(Text, primary_key=True)  # sha256 hex
     agent_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Device label at mint time (local agents).
+    label: Mapped[str | None] = mapped_column(Text)
+    # Written at most every few minutes per token (local agents).
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # NULL = never expires (every hosted token).
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Id of the hand-off code that minted this token; makes the code single-use.
+    link_jti: Mapped[str | None] = mapped_column(Text)
 
 
 class UsageEvent(Base):
