@@ -41,6 +41,7 @@ from cloud.billing.benchmark_playbook import (
     PlaybookItem,
 )
 from cloud.db.models import Agent
+from cloud.gateway.local_agents import LOCAL_RUNTIME_KIND
 
 log = logging.getLogger("billing.benchmark")
 
@@ -55,6 +56,10 @@ class BenchmarkError(Exception):
 
 
 def is_benchmark_target(agent: Agent) -> bool:
+    # A benchmark drives the agent over its internal URL. A Luna on a user's
+    # Mac has none and is never a target, whatever its row says.
+    if agent.runtime_kind == LOCAL_RUNTIME_KIND:
+        return False
     return bool(((agent.config_overrides or {}).get("benchmark") or {}).get("target"))
 
 

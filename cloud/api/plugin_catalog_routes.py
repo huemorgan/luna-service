@@ -19,6 +19,7 @@ from sqlalchemy import select
 from cloud.auth.deps import require_admin
 from cloud.db import session as db_session
 from cloud.db.models import Agent, AuditLog, GatewayService, PluginCatalogEntry, User
+from cloud.gateway import local_agents
 from cloud.gateway.keys import has_active_key
 from cloud.gateway.registry import service_slug_for_plugin, suggest_service
 
@@ -225,6 +226,10 @@ async def install_on_agent(body: InstallRequest, request: Request, admin: User =
         )).scalar_one_or_none()
         if not agent:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+        # Nothing can be installed from here on a Luna running on a user's
+        # Mac, and no env can be pushed to it. Refuse before the plugin is
+        # recorded on the row, instead of answering ok for a no-op.
+        local_agents.refuse_if_local(agent, "Installing a plugin from the admin console")
         entry = (await db.execute(
             select(PluginCatalogEntry).where(PluginCatalogEntry.plugin_name == body.plugin_name)
         )).scalar_one_or_none()

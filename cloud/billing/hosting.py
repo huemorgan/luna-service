@@ -509,6 +509,14 @@ def _runtime():
     return _get_runtime()
 
 
+def _is_local(agent: Agent) -> bool:
+    """A Luna on a user's own Mac: no machine, no volume, no channels. None of
+    the handlers below may build, stop or destroy anything for one."""
+    from cloud.gateway import local_agents  # imports this module
+
+    return local_agents.is_local(agent)
+
+
 async def _handle_hosting_provision(session: AsyncSession, job: BillingJob) -> dict | None:
     """Provision the Luna, then settle the hosting hold and activate the
     period. Re-runnable from the committed job row alone: an already-active
@@ -525,13 +533,20 @@ async def _handle_hosting_provision(session: AsyncSession, job: BillingJob) -> d
         return {"skipped": f"period already {period.state}"}
 
     agent = await session.get(Agent, uuid.UUID(agent_id))
-    if agent is None or agent.deleted_at is not None:
+    # A provisioning job for a Luna on a user's Mac should not exist
+    # (start_local_hosting queues none). If one does, it ends like a job for
+    # a deleted agent: nothing is built, the hold goes back, the period stops.
+    local = agent is not None and _is_local(agent)
+    if agent is None or agent.deleted_at is not None or local:
         if await hosting_enforced(session, period.account_id):
             try:
                 await ledger.release(session, operation_id=f"hosting:{period_id}")
             except ledger.BillingError:
                 pass  # never held (mode changed) or already terminal
         period.state = "stopped"
+        if local:
+            log.error("hosting provision job for local agent %s: nothing provisioned", agent_id)
+            return {"skipped": "local agent"}
         return {"skipped": "agent deleted before provisioning"}
 
     # Close our transaction before the network call — Fly work must never run
@@ -607,6 +622,10 @@ async def _handle_hosting_suspend(session: AsyncSession, job: BillingJob) -> dic
     """Stop the machine of a payment_due Luna. Idempotent — stopping a
     stopped machine is a no-op at the runtime."""
     agent = await session.get(Agent, uuid.UUID(job.payload["agent_id"]))
+    if agent is not None and _is_local(agent):
+        # An unpaid renewal of a local agent queues this job like any other.
+        # There is no machine to stop; the gateway refuses the Mac instead.
+        return {"skipped": "local agent"}
     if agent is None or not agent.runtime_ref:
         return {"skipped": "no runtime"}
     handle_args = (
@@ -630,8 +649,9 @@ async def _handle_agent_teardown(session: AsyncSession, job: BillingJob) -> dict
     agent = await session.get(Agent, uuid.UUID(job.payload["agent_id"]))
     if agent is None:
         return {"skipped": "agent gone"}
+    local = _is_local(agent)
     runtime_args = None
-    if agent.runtime_ref:
+    if agent.runtime_ref and not local:
         runtime_args = (
             agent.runtime_kind or "fly-machine",
             agent.runtime_ref,
@@ -677,6 +697,11 @@ async def _handle_agent_teardown(session: AsyncSession, job: BillingJob) -> dict
         alloc.closed_at = now
         alloc.reconcile_state = "closed"
     await session.commit()
+
+    if local:
+        # Never registered with the scheduler service (connect is refused for
+        # a Luna on a user's Mac): no call out for it.
+        return {"torn_down": str(agent.id)}
 
     # 078/7a: stop service-side scheduled work — without this the external
     # scheduler keeps firing the dead slug on its 3-hourly grids. Best-effort:

@@ -14,10 +14,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cloud.config import get_settings
-from cloud.db.models import GatewayService
+from cloud.db.models import Agent, GatewayService
 from cloud.gateway.catalog import bindings_for_plugins, effective_plugin_names
 from cloud.gateway.crypto import decrypt_key
 from cloud.gateway.keys import has_active_key, resolve_keys
+from cloud.gateway.local_agents import LOCAL_RUNTIME_KIND
 from cloud.gateway.registry import get_service
 from cloud.gateway.tokens import issue_token
 
@@ -59,6 +60,10 @@ LEGACY_REAL_KEY_VARS = (
 )
 
 
+class LocalAgentEnvRefused(RuntimeError):
+    """``build_gateway_env`` was asked for the env of a local agent."""
+
+
 async def build_gateway_env(
     db: AsyncSession,
     agent_id: uuid.UUID,
@@ -74,6 +79,17 @@ async def build_gateway_env(
     ``tokens.revoke_other_tokens`` on success (or ``revoke_raw_token`` on
     failure). Fresh provisioning keeps the default.
     """
+    # Before a token is issued: this env is for a machine we host. It holds
+    # what a user's own Mac must never be sent (see LEGACY_REAL_KEY_VARS and
+    # the decrypted extra env below), and the token minted here has no expiry.
+    runtime_kind = (await db.execute(
+        select(Agent.runtime_kind).where(Agent.id == agent_id)
+    )).scalar_one_or_none()
+    if runtime_kind == LOCAL_RUNTIME_KIND:
+        raise LocalAgentEnvRefused(
+            f"agent {agent_id} is a Luna on a user's Mac: no hosted env is built for it"
+        )
+
     settings = get_settings()
     base = settings.base_url.rstrip("/")
 

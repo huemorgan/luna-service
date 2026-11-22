@@ -1270,6 +1270,7 @@ from cloud.billing import benchmark_profiles as bprofiles  # noqa: E402
 from cloud.billing import benchmark_playbook as bplaybook  # noqa: E402
 from cloud.billing.models import BenchmarkRun, BenchmarkStep, BenchmarkStepEvent  # noqa: E402
 from cloud.db.models import Agent  # noqa: E402
+from cloud.gateway import local_agents  # noqa: E402
 
 
 def _run_dict(run: BenchmarkRun, agent_slug: str | None = None) -> dict:
@@ -1368,6 +1369,7 @@ async def set_benchmark_target(agent_id: uuid.UUID, body: TargetFlagRequest,
         agent = await db.get(Agent, agent_id)
         if agent is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+        local_agents.refuse_if_local(agent, "The pricing benchmark")
         overrides = dict(agent.config_overrides or {})
         before = bool((overrides.get("benchmark") or {}).get("target"))
         bench = dict(overrides.get("benchmark") or {})

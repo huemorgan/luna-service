@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from cloud.auth.deps import enforce_same_origin, require_admin
 from cloud.db import session as db_session
 from cloud.db.models import Agent, AuditLog, GatewayKey, GatewayModel, GatewayService, UsageEvent, User
+from cloud.gateway import local_agents
 from cloud.gateway.crypto import encrypt_key
 from cloud.gateway.registry import default_names, parse_auth_style
 from cloud.gateway.tokens import issue_token
@@ -326,6 +327,10 @@ async def issue_agent_token(
         )).scalar_one_or_none()
         if not agent:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+        # A token minted here has no expiry and no device label, and with
+        # revoke_existing it would cut a signed-in Mac off. A Luna on a user's
+        # Mac gets its credential by signing in, and loses it by revoke.
+        local_agents.refuse_if_local(agent, "Issuing a token from the admin console")
         raw = await issue_token(db, agent.id, revoke_existing=revoke_existing)
         _audit(db, actor=admin, action="gateway.token.issued", target=agent.slug,
                metadata={"agent_id": agent_id, "revoke_existing": revoke_existing})

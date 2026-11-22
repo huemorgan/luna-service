@@ -13,7 +13,7 @@ import re
 import secrets
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from cloud.db.models import Account, Agent, LunaImage
 from cloud.db.session import get_session as get_db_session
@@ -23,6 +23,7 @@ from cloud.db.tenant_provisioner import (
     _swap_database,
     provision_tenant_database,
 )
+from cloud.gateway.local_agents import LOCAL_RUNTIME_KIND
 from cloud.gateway.provision_env import build_gateway_env
 from cloud.provisioning.image_defaults import effective_env_overrides, resolved_default_config
 from cloud.provisioning.model_catalog import resolve_default_heads, system_catalog
@@ -34,6 +35,14 @@ from cloud.runtime.proxy_secret import derive_jwt_secret, derive_proxy_secret
 from cloud.vault.keygen import derive_tenant_vault_key
 
 log = logging.getLogger(__name__)
+
+
+class LocalAgentNotProvisioned(RuntimeError):
+    """Provisioning was asked for a local agent (a Luna on a user's Mac)."""
+
+
+def _is_local(agent: Agent) -> bool:
+    return agent.runtime_kind == LOCAL_RUNTIME_KIND
 
 
 def _get_runtime():
@@ -104,6 +113,12 @@ async def _provision_core(
     image_config: dict,
 ) -> Agent:
     """Shared provisioning: isolated DB, secrets, spec, runtime, record update."""
+    # Every path that builds a machine ends here. A Luna on a user's Mac gets
+    # no database, no hosted env and no machine, whoever asks.
+    if _is_local(agent):
+        raise LocalAgentNotProvisioned(
+            f"agent {agent.id} runs on a user's Mac and is never provisioned"
+        )
     agent_id = agent.id
     agent_slug = agent.slug
 
@@ -261,12 +276,22 @@ async def provision_luna_for_account(account_id: str, *, agent_id: str | None = 
             if not agent:
                 log.error("Agent %s not found for provisioning", agent_id)
                 return  # type: ignore[return-value]
+            if _is_local(agent):
+                # Before the row is touched: it must not be left "provisioning".
+                log.error("Agent %s runs on a user's Mac: not provisioned", agent_id)
+                return  # type: ignore[return-value]
             if agent.status == "running":
                 log.info("Agent %s already running", agent_id)
                 return agent
         else:
+            # The account's hosted Luna: a Luna on a user's Mac is never the
+            # row to provision, and must not count as "the" agent here.
             agent = (await db.execute(
-                select(Agent).where(Agent.account_id == account.id)
+                select(Agent).where(
+                    Agent.account_id == account.id,
+                    or_(Agent.runtime_kind.is_(None),
+                        Agent.runtime_kind != LOCAL_RUNTIME_KIND),
+                )
             )).scalar_one_or_none()
             if agent and agent.status == "running":
                 log.info("Agent already running for %s", account.slug)
@@ -330,6 +355,9 @@ async def provision_luna_for_account_with_image(
         )).scalar_one_or_none()
         if not agent:
             log.error("Agent %s not found", agent_id)
+            return  # type: ignore[return-value]
+        if _is_local(agent):
+            log.error("Agent %s runs on a user's Mac: not provisioned", agent_id)
             return  # type: ignore[return-value]
 
         agent.status = "provisioning"
