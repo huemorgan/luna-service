@@ -147,7 +147,7 @@ To be clear about scope, what Luna Service is not:
 - **Not a developer-first product.** Developers will use OSS Luna. Luna Service targets people who want an agent, not a project to maintain. The UX assumes zero infrastructure knowledge.
 - **Not a research platform.** We host production agents for real users. New experimental features go through OSS first.
 - **Not Cursor / Copilot.** Luna is an agent that does work, not an IDE assistant.
-- **Not a "Luna API."** The API surface is internal between control plane and Luna instances. If we expose APIs later, they're separate, designed, and documented — not the internal protocol.
+- **Not a "Luna API."** The API surface is internal between control plane and Luna instances. The one deliberate exception is the local agent (see "Local agents" below): a Luna running in the Luna for Mac app authenticates to the gateway with a per-device credential. That credential is for a Luna runtime, not a general-purpose model API; it is rate-limited, capped and revocable for that reason. If we expose other APIs later, they are separate, designed and documented.
 - **Not a marketplace platform initially.** Plugins are discoverable but installation is curated. A free-for-all plugin marketplace is a future consideration, not v1.
 
 ---
@@ -307,6 +307,14 @@ Users who want to use cheaper models stretch their budget further; users who wan
 - **Paid tiers:** soft cap warning at 80% → at 100%, user can either wait until next cycle, top up with usage credits, or upgrade tier. Never an unexpected bill.
 
 **Enterprise can negotiate** model pools, volume commits, and dedicated capacity — but everything still flows through our single bill.
+
+### Local agents (amendment, 2026-11)
+
+An account can hold **local agents** next to its hosted Lunas. A local agent is an unmodified Luna running inside the Luna for Mac app on the user's own machine. It has no Fly machine and no hosting fee. It signs in with the user's luna.com.ai account, receives a revocable per-device gateway credential, and spends the same credits through the same gateway and the same ledger as a hosted Luna.
+
+This keeps "one bill": the user still never pastes a provider key into Luna Service and still gets one invoice. It is not BYOK in the sense rejected above. (The open-source runtime's own key vault remains available on the user's machine; that is the runtime's feature, not this service's.)
+
+What a local agent does not get: always-on operation, inbound channels (scheduler fires, Telegram, WhatsApp, webhooks), the hosted web address, and services we do not meter. Those remain reasons to host a Luna with us. Local agents are always metered in enforce mode, carry a default daily credit limit, and can be switched off globally.
 
 ### How LLM Costs Are Tracked Internally
 
