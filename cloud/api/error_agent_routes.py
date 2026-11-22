@@ -26,6 +26,8 @@ from sqlalchemy import delete, func, select
 
 from cloud.db import session as db_session
 from cloud.db.models import Agent, ErrorEvent
+from cloud.api.gateway_agent_routes import local_policy_for
+from cloud.gateway import local_agents
 from cloud.gateway import tokens as token_svc
 from cloud.observability.error_sink import (
     SOURCES,
@@ -93,6 +95,10 @@ def _row_from_event(event: object, agent: Agent, now: datetime) -> ErrorEvent | 
         "image_version": agent.image_version,
         "runtime_ref": agent.runtime_ref,
     }
+    if local_agents.is_local(agent):
+        # Whoever reads the error groups must be able to tell a Luna on a
+        # user's Mac from a hosted machine: it is not on a fleet image.
+        server_ctx["runtime_kind"] = local_agents.LOCAL_RUNTIME_KIND
     return ErrorEvent(
         source=source,
         agent_id=agent.id,
@@ -126,6 +132,12 @@ async def ingest_errors(
     x_luna_gateway_token: str | None = Header(default=None),
 ):
     agent = await _agent_from_token(authorization, x_luna_gateway_token)
+    # A Luna on a user's Mac: refused like at the gateway when the feature is
+    # off, the Mac unlinked or the account closed; and when the owner has
+    # switched its error reports off, taken and dropped.
+    local_policy = await local_policy_for(agent)
+    if local_policy is not None and not local_policy.accept_error_reports:
+        return {"accepted": 0}
 
     events = payload.get("events")
     if not isinstance(events, list):

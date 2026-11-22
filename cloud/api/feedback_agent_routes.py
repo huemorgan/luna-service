@@ -23,6 +23,8 @@ from sqlalchemy.exc import IntegrityError
 
 from cloud.db import session as db_session
 from cloud.db.models import Agent, FeedbackMessage, FeedbackTicket
+from cloud.api.gateway_agent_routes import local_policy_for
+from cloud.gateway import local_agents
 from cloud.gateway import tokens as token_svc
 
 log = logging.getLogger(__name__)
@@ -66,7 +68,14 @@ async def _agent_from_token(authorization: str | None, x_token: str | None) -> A
         )).scalar_one_or_none()
         if not agent:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Unknown agent")
-        return agent
+    # A Luna on a user's Mac: refused like at the gateway when the feature is
+    # off, the Mac unlinked or the account closed. When the owner has switched
+    # feedback from Macs off, every route here says so: a ticket that looks
+    # filed and is not would mislead the person who wrote it.
+    local_policy = await local_policy_for(agent)
+    if local_policy is not None and not local_policy.accept_feedback:
+        local_agents.refuse_if_local(agent, "Feedback")
+    return agent
 
 
 def _aware(dt: datetime | None) -> datetime | None:
@@ -216,6 +225,8 @@ async def create_ticket(
             "image_version": agent.image_version,
             "runtime_ref": agent.runtime_ref,
         }
+        if local_agents.is_local(agent):
+            server_ctx["runtime_kind"] = local_agents.LOCAL_RUNTIME_KIND
         context = {
             "client": payload.get("context") or {},
             "server": {k: v for k, v in server_ctx.items() if v is not None},

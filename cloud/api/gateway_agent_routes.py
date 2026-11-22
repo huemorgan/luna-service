@@ -88,6 +88,18 @@ async def _local_policy_or_none(db, agent: Agent) -> local_agents.LocalAgentPoli
     return policy
 
 
+async def local_policy_for(agent: Agent) -> local_agents.LocalAgentPolicy | None:
+    """For the other routers that take an agent token and stay open to a Luna
+    on a user's Mac (error reports, feedback, the chat feed). None for a
+    hosted agent, with no query. For a local agent: the policy, after the
+    checks and the request count of ``_local_policy_or_none``, which raises
+    the refusal itself."""
+    if not local_agents.is_local(agent):
+        return None
+    async with db_session.get_session() as db:
+        return await _local_policy_or_none(db, agent)
+
+
 @router.get("/services")
 async def discover_services(
     request: Request,

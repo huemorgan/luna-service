@@ -19,6 +19,7 @@ from sqlalchemy import select
 
 from cloud.db import session as db_session
 from cloud.db.models import Agent, WebhookEndpoint
+from cloud.gateway import local_agents
 from cloud.gateway import tokens as token_svc
 
 log = logging.getLogger(__name__)
@@ -58,6 +59,10 @@ async def _agent_from_token(
         )).scalar_one_or_none()
         if not agent:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Unknown agent")
+        # Every route here registers or manages a channel that delivers to a
+        # hosted machine. A Luna on a user's Mac cannot be reached from here,
+        # so none of them is open to its token.
+        local_agents.refuse_if_local(agent, "Webhooks")
         return agent
 
 

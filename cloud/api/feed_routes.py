@@ -25,6 +25,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
 from cloud.api.error_agent_routes import _agent_from_token
+from cloud.api.gateway_agent_routes import local_policy_for
 from cloud.auth.deps import require_active_account
 from cloud.chat import broker, index
 from cloud.db import session as db_session
@@ -95,6 +96,12 @@ async def ingest(
     x_luna_gateway_token: str | None = Header(default=None),
 ):
     agent = await _agent_from_token(authorization, x_luna_gateway_token)
+    # A Luna on a user's Mac: its conversations enter the account's feed only
+    # when the owner has switched that on (off by default). Otherwise the
+    # batch is taken and dropped.
+    local_policy = await local_policy_for(agent)
+    if local_policy is not None and not local_policy.accept_chat_feed:
+        return {"accepted": 0}
     events = payload.get("events")
     if not isinstance(events, list):
         return {"accepted": 0}
