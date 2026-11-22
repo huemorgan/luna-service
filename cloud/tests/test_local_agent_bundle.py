@@ -286,6 +286,39 @@ async def test_bundle_with_default_policy_never_contains_a_real_key(db_session, 
         assert ciphertext not in text
 
 
+async def test_link_response_never_contains_a_real_key(
+    anon_client, db_session, leaky_world, local_agent_policy, mac_identity,
+):
+    """The whole answer of POST /api/local-agents/link, as the Mac receives
+    it: providers are served, and the only secret in it is the device token."""
+    from cloud.tests.conftest import MAC_VERIFIER, mac_sign_in
+
+    await local_agent_policy(enabled=True, allowed_services=["anthropic", "openai", "typesafe"])
+    code = (await mac_sign_in(anon_client))["code"]
+    r = await anon_client.post("/api/local-agents/link", json={
+        "code": code, "verifier": MAC_VERIFIER,
+        "device_id": "5f0c2d0e-7b1a-4c7e-9a53-2f6f1c1b9a10", "label": "My Mac",
+    })
+    assert r.status_code == 200, r.text
+    out, text = r.json(), r.text
+
+    assert _slugs(out["config"]) == ["anthropic", "openai", "typesafe"]
+    assert json.loads(out["config"]["model_catalog_json"])  # the catalog is there too
+    for canary in ALL_CANARIES:
+        assert canary not in text, canary
+    for ciphertext in leaky_world["ciphertexts"]:
+        assert ciphertext not in text
+    assert "CANARY" not in text
+    assert "OAUTH" not in text
+
+    # Exactly one secret: the token, once, outside the bundle.
+    token = out["credential"]["token"]
+    assert text.count("lsv1-") == 1 and text.count(token) == 1
+    assert token not in json.dumps(out["config"])
+    # No session token either: the Mac never holds one.
+    assert "luna_session" not in text and "set-cookie" not in r.headers
+
+
 async def test_builder_does_not_touch_any_source_of_real_keys():
     """Structural guard: the module that builds the bundle has no code path to
     the process environment, to a decrypt function, to the encrypted columns,
