@@ -191,6 +191,88 @@ async def start_hosting(
     return period
 
 
+async def start_local_hosting(
+    session: AsyncSession,
+    *,
+    agent_id: uuid.UUID,
+    account_id: uuid.UUID,
+    now: datetime | None = None,
+) -> AgentHostingPeriod:
+    """Open a hosting period for a local agent (a Luna on the user's own Mac),
+    for when the owner's policy charges the standard hosting fee for one.
+
+    ``start_hosting`` must never be used for a local agent: it enqueues the
+    durable provisioning job, which creates a machine. Here nothing is
+    enqueued. There is nothing to provision, so the period is active at once
+    and, in enforce mode, the month is charged in the same transaction; a
+    balance that does not cover it raises HostingError before anything is
+    written. Renewal is the normal sweep.
+
+    Idempotent: an open period is returned as it is. A period that was ended
+    (the device was unlinked) while its month is still running is reopened
+    instead of charging the same month twice.
+    """
+    now = now or _utcnow()
+    await ledger.lock_billing_account(session, account_id)
+
+    periods = (
+        await session.execute(
+            select(AgentHostingPeriod)
+            .where(AgentHostingPeriod.agent_id == agent_id)
+            .order_by(AgentHostingPeriod.starts_at.desc())
+        )
+    ).scalars().all()
+    for p in periods:
+        if p.state in ("pending", "active", "payment_due"):
+            return p
+    if periods and periods[0].state == "ended":
+        ends_at = periods[0].ends_at
+        if ends_at.tzinfo is None:  # SQLite (tests) returns naive datetimes
+            ends_at = ends_at.replace(tzinfo=timezone.utc)
+        if ends_at > now:
+            periods[0].state = "active"
+            return periods[0]
+
+    version_id, config = await rating.resolve_commercial_version(session, account_id, now)
+    price = hosting_price(config)
+
+    enforce = await hosting_enforced(session, account_id)
+    if enforce and await ledger.posted_balance(session, account_id) < price:
+        raise HostingError(
+            "credits_exhausted",
+            f"Hosting needs {price} credits; the account balance does not cover it.",
+        )
+
+    period = AgentHostingPeriod(
+        agent_id=agent_id,
+        account_id=account_id,
+        starts_at=now,
+        ends_at=add_month_clamped(now.day, now),
+        price_credits=price,
+        commercial_pricing_version_id=version_id,
+        state="active",
+    )
+    session.add(period)
+    await session.flush()
+
+    if enforce:
+        txn = await ledger.charge(
+            session,
+            account_id=account_id,
+            idempotency_key=f"hosting_local:{period.id}",
+            credits=price,
+            agent_id=agent_id,
+            service="hosting",
+            source_ref=str(period.id),
+            commercial_pricing_version_id=version_id,
+            reason="hosting month for a local agent",
+            actor="system",
+            now=now,
+        )
+        period.charge_transaction_id = txn.id
+    return period
+
+
 async def retry_provisioning(session: AsyncSession, agent_id: uuid.UUID) -> bool:
     """User-initiated retry: requeue the pending period's provisioning job
     (a dead-lettered or backed-off job runs again immediately). Returns False
