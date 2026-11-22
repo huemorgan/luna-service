@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from cloud.db.models import Agent
 from cloud.db.session import get_session
+from cloud.gateway import local_agents
 
 log = logging.getLogger(__name__)
 
@@ -27,8 +28,12 @@ async def reconcile_once(fly) -> int:
     machines = {m["id"]: m.get("state", "") for m in await fly.list_machines()}
     changed = 0
     async with get_session() as db:
+        # A Luna on a user's own machine has no Fly machine to compare with:
+        # it is never "running" here, and is left out whatever its row says.
         agents = (
-            await db.execute(select(Agent).where(Agent.status == "running"))
+            await db.execute(select(Agent).where(
+                Agent.status == "running", local_agents.hosted_only(),
+            ))
         ).scalars().all()
         for a in agents:
             if not a.runtime_ref:
