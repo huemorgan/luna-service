@@ -319,6 +319,68 @@ async def test_link_response_never_contains_a_real_key(
     assert "luna_session" not in text and "set-cookie" not in r.headers
 
 
+async def test_device_responses_never_contain_a_real_key(
+    anon_client, admin_client, db_session, leaky_world, local_agent_policy, mac_identity,
+    session_client,
+):
+    """The same guarantee for everything else that describes a linked Mac:
+    what its token can ask (status, config, rotate, unlink) and what the
+    dashboard and the admin list show. Only rotate carries a secret: the new
+    device token, once."""
+    from cloud.db.models import User
+    from cloud.tests.conftest import device_headers, mac_link
+
+    await local_agent_policy(enabled=True, allowed_services=["anthropic", "openai", "typesafe"])
+    linked = (await mac_link(anon_client)).json()
+    token = linked["credential"]["token"]
+    user = (await db_session.execute(
+        select(User).where(User.email == "mac.user@example.com")
+    )).scalar_one()
+    owner = await session_client(user.id, linked["account"]["id"])
+
+    def no_real_key(r):
+        for canary in ALL_CANARIES:
+            assert canary not in r.text, canary
+        for ciphertext in leaky_world["ciphertexts"]:
+            assert ciphertext not in r.text
+        assert "CANARY" not in r.text and "OAUTH" not in r.text
+        assert "luna_session" not in r.text and "set-cookie" not in r.headers
+        assert "CANARY" not in str(r.headers)
+
+    config = await anon_client.get("/api/agent/local/config", headers=device_headers(token))
+    assert config.status_code == 200
+    assert _slugs(config.json()["config"]) == ["anthropic", "openai", "typesafe"]   # really served
+    assert config.json()["config"] == linked["config"]
+    unchanged = await anon_client.get("/api/agent/local/config", headers={
+        **device_headers(token), "If-None-Match": config.headers["etag"],
+    })
+    assert unchanged.status_code == 304
+    status = await anon_client.get("/api/agent/local/status", headers=device_headers(token))
+    mine = await owner.get("/api/local-agents")
+    everyone = await admin_client.get("/api/admin/local-agents")
+    for r in (config, unchanged, status, mine, everyone):
+        assert r.status_code in (200, 304), r.text
+        no_real_key(r)
+        assert "lsv1-" not in r.text and "lsv1-" not in str(r.headers)
+
+    rotate = await anon_client.post("/api/agent/local/rotate", headers=device_headers(token))
+    assert rotate.status_code == 200, rotate.text
+    no_real_key(rotate)
+    new = rotate.json()["credential"]["token"]
+    assert new != token
+    assert rotate.text.count("lsv1-") == 1 and rotate.text.count(new) == 1
+
+    unlink = await anon_client.post("/api/agent/local/unlink", headers=device_headers(new))
+    assert unlink.status_code == 200
+    no_real_key(unlink)
+    assert "lsv1-" not in unlink.text
+    # A refusal says why, not what.
+    refused = await anon_client.get("/api/agent/local/config", headers=device_headers(new))
+    assert refused.status_code == 401
+    no_real_key(refused)
+    assert "lsv1-" not in refused.text and "providers" not in refused.text
+
+
 async def test_builder_does_not_touch_any_source_of_real_keys():
     """Structural guard: the module that builds the bundle has no code path to
     the process environment, to a decrypt function, to the encrypted columns,
