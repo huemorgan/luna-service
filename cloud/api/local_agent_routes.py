@@ -380,6 +380,22 @@ async def _free_slug(db, label: str, account_slug: str) -> str:
     return slug
 
 
+async def _lock_account_for_link(db, account_id: uuid.UUID) -> None:
+    """Row-lock the account's billing row for the rest of the transaction.
+    Sign-up creates that row, but an account from before billing existed may
+    have none, and then the lock helper inserts it. Two links that both find
+    it missing both insert; the loser's insert fails once the winner commits.
+    The savepoint keeps that failure from ending the request: the row exists
+    by then, so it is locked like any other."""
+    try:
+        async with db.begin_nested():
+            await ledger.lock_billing_account(db, account_id)
+        return
+    except IntegrityError:
+        pass
+    await ledger.lock_billing_account(db, account_id)
+
+
 async def _link_device(
     db,
     *,
@@ -395,7 +411,7 @@ async def _link_device(
     7-9; the caller rolls back."""
     # Serializes links of one account, so the single-use check and the device
     # cap cannot be raced past. The unique index on link_jti is the backstop.
-    await ledger.lock_billing_account(db, account.id)
+    await _lock_account_for_link(db, account.id)
 
     used = (await db.execute(
         select(GatewayTenantToken.token_hash).where(GatewayTenantToken.link_jti == jti).limit(1)
