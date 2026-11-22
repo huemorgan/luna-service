@@ -263,8 +263,8 @@ async def test_relink_reuses_the_row_and_revokes_older_tokens(anon_client, on, d
     assert agent.config_overrides["local"]["os_version"] == "16.0"
     assert agent.config_overrides["local"]["label"] == "Renamed Mac"
     assert agent.config_overrides["gateway"] == {"monthly_request_cap": 7, "deny": ["x"]}
-    limits = await db_session.get(AgentCreditLimit, agent_id)
-    assert limits.daily_limit_credits == 50
+    limits = await db_session.get(AgentCreditLimit, agent_id, populate_existing=True)
+    assert (limits.daily_limit_credits, limits.monthly_limit_credits) == (50, None)
 
     assert second["credential"]["token"] != first["credential"]["token"]
     assert await tokens.verify_token(db_session, first["credential"]["token"]) is None
