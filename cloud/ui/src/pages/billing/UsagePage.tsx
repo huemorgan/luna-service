@@ -2,7 +2,7 @@
 // scheduled triggers, WhatsApp, Telegram) sharing one y-scale, filterable
 // per Luna. Credits only — no internal pricing ever reaches this page.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ChevronLeft, Loader2, MessageSquare, Clock, Play,
@@ -291,7 +291,11 @@ export default function UsagePage() {
   const [channels, setChannels] = useState<ChannelUsage | null>(null);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [showLimits, setShowLimits] = useState(false);
+  // ?limits=1 (the dashboard's "Edit limit" on a Mac's card) opens the limits
+  // section and brings it into view once the page has loaded.
+  const wantLimits = params.get('limits') === '1';
+  const [showLimits, setShowLimits] = useState(wantLimits);
+  const limitsRef = useRef<HTMLElement>(null);
 
   // Fixed 28-day window (048: the day-range filter was removed).
   const agentParam = agent ? `&agent_id=${agent}` : '';
@@ -308,6 +312,9 @@ export default function UsagePage() {
 
   useEffect(loadChannels, [loadChannels]);
   useEffect(loadSummary, [loadSummary]);
+  useEffect(() => {
+    if (wantLimits && channels && usage) limitsRef.current?.scrollIntoView();
+  }, [wantLimits, channels, usage]);
 
   const setAgent = (id: string) => {
     const next = new URLSearchParams(params);
@@ -401,7 +408,7 @@ export default function UsagePage() {
               section={channels.sections.telegram} yMax={yMax} />
 
             {/* Per-Luna limits — collapsed by default */}
-            <section className="rounded-2xl p-5 border mb-8" style={card}>
+            <section ref={limitsRef} className="rounded-2xl p-5 border mb-8" style={card}>
               <button type="button" onClick={() => setShowLimits(s => !s)}
                 className="flex items-center gap-1.5 text-xs uppercase tracking-wider hover:underline"
                 style={{ color: 'var(--text-dim)' }}>
