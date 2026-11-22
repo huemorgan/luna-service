@@ -2,10 +2,13 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import StatusBreakdown from './billing/StatusBreakdown';
 import AppHeader from '../components/AppHeader';
+import { LocalAgentCard } from '../components/LocalAgentCard';
 import { CREDIT_COLORS } from './billing/api';
 import type { BillingSummary, Grant } from './billing/api';
+import { localActionError, showLocalSection } from './localAgents';
+import type { LocalAgent, LocalAgentList } from './localAgents';
 import {
-  Bot, Loader2, Plus, ExternalLink,
+  Bot, Laptop, Loader2, Plus, ExternalLink,
   RotateCcw, Square, Play, AlertTriangle, ChevronDown,
   Settings, ArrowUpCircle, ChevronRight, CheckCircle2, Sparkles, CreditCard,
 } from 'lucide-react';
@@ -82,6 +85,12 @@ function timeAgo(iso: string): string {
   return `${days}d ago`;
 }
 
+// The account's Macs for the "On your Mac" section. null = the request failed;
+// the section then says so instead of hiding.
+function fetchLocalAgents(): Promise<LocalAgentList | null> {
+  return fetch('/api/local-agents').then(r => (r.ok ? r.json() : null)).catch(() => null);
+}
+
 export default function Dashboard() {
   const [data, setData] = useState<UserInfo | null>(null);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
@@ -94,15 +103,31 @@ export default function Dashboard() {
   const [newName, setNewName] = useState('My Luna');
   const [createError, setCreateError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  // Lunas on the user's Macs (GET /api/local-agents — /api/agents leaves them
+  // out). localNow is when the list arrived: Connected/Idle is measured from it.
+  const [localList, setLocalList] = useState<LocalAgentList | null>(null);
+  const [localFailed, setLocalFailed] = useState(false);
+  const [localNow, setLocalNow] = useState(0);
+  const [localRetrying, setLocalRetrying] = useState(false);
+
+  const applyLocal = useCallback((list: LocalAgentList | null) => {
+    setLocalFailed(list === null);
+    if (list) {
+      setLocalList(list);
+      setLocalNow(Date.now());
+    }
+  }, []);
 
   const fetchData = useCallback(async () => {
     try {
-      const [me, ag] = await Promise.all([
+      const [me, ag, local] = await Promise.all([
         fetch('/api/auth/me').then(r => r.ok ? r.json() : Promise.reject()),
         fetch('/api/agents').then(r => r.ok ? r.json() : []),
+        fetchLocalAgents(),
       ]);
       setData(me);
       setAgents(ag);
+      applyLocal(local);
       // Best-effort — the credits bar just doesn't render if billing is off.
       fetch('/api/billing/summary').then(r => r.ok ? r.json() : null).then(setBilling).catch(() => {});
       fetch('/api/billing/grants').then(r => r.ok ? r.json() : null).then(setGrants).catch(() => {});
@@ -116,7 +141,7 @@ export default function Dashboard() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyLocal]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
@@ -213,6 +238,54 @@ export default function Dashboard() {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     return err.detail || res.statusText || 'Upgrade failed';
   };
+
+  const retryLocal = async () => {
+    setLocalRetrying(true);
+    applyLocal(await fetchLocalAgents());
+    setLocalRetrying(false);
+  };
+
+  // Mac actions return an error string on failure so the card can show it
+  // inline — same convention as handleUpgrade.
+  const localAction = async (
+    url: string,
+    init: RequestInit,
+    fallback: string,
+    apply: (agents: LocalAgent[], body: unknown) => LocalAgent[],
+  ): Promise<string | null> => {
+    try {
+      const res = await fetch(url, init);
+      if (!res.ok) return await localActionError(res, fallback);
+      const body: unknown = await res.json().catch(() => null);
+      setLocalList(prev => prev && { ...prev, agents: apply(prev.agents, body) });
+      return null;
+    } catch {
+      return fallback;
+    }
+  };
+
+  const handleLocalRename = (id: string, name: string) => localAction(
+    `/api/local-agents/${id}`,
+    { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) },
+    'Could not rename this Mac. Names are 1 to 64 characters.',
+    // The answer is the whole renamed agent.
+    (list, body) => list.map(a => (a.id === id ? (body as LocalAgent) ?? a : a)),
+  );
+
+  const handleLocalDisconnect = (id: string) => localAction(
+    `/api/local-agents/${id}/revoke`,
+    { method: 'POST' },
+    'Could not disconnect this Mac. Please try again.',
+    // Every sign-in of that Mac is revoked by now.
+    list => list.map(a => (a.id === id ? { ...a, status: 'unlinked', tokens: [] } : a)),
+  );
+
+  const handleLocalRemove = (id: string) => localAction(
+    `/api/agents/${id}`,
+    { method: 'DELETE' },
+    'Could not remove this Mac. Please try again.',
+    list => list.filter(a => a.id !== id),
+  );
 
   if (loading) {
     return (
@@ -326,6 +399,73 @@ export default function Dashboard() {
               />
             ))}
           </div>
+        )}
+
+        {/* On your Mac — Lunas running in the Luna for Mac app. Hidden while
+            the account has no Mac and cannot link one (feature off). */}
+        {showLocalSection(localList, localFailed) && (
+          <section className="mt-12">
+            <div className="flex items-baseline justify-between gap-3 flex-wrap mb-1">
+              <h2 className="text-2xl font-bold" style={{ color: 'var(--text)' }}>On your Mac</h2>
+              {localList && localList.limit > 0 && (
+                <span className="text-xs tabular-nums" style={{ color: 'var(--text-dim)' }}>
+                  {localList.agents.length} of {localList.limit} Macs
+                </span>
+              )}
+            </div>
+            <p className="text-sm mb-6" style={{ color: 'var(--text-dim)' }}>
+              Lunas running in the Luna for Mac app. They use this account's credits.
+            </p>
+
+            {localFailed && (
+              <div className="rounded-xl px-4 py-3 border text-sm mb-4" style={{
+                background: 'rgba(255,107,107,0.08)', borderColor: 'rgba(255,107,107,0.4)', color: '#ff6b6b',
+              }}>
+                Could not load your Macs.{' '}
+                <button onClick={retryLocal} disabled={localRetrying} className="hover:underline disabled:opacity-50" style={{ color: 'var(--moon)' }}>
+                  Try again
+                </button>
+                {localRetrying && <Loader2 className="inline animate-spin ml-2" size={14} style={{ color: 'var(--moon)' }} />}
+              </div>
+            )}
+
+            {localList && !localList.enabled && localList.agents.length > 0 && (
+              <div className="rounded-xl px-4 py-3 border text-sm mb-4" style={{
+                background: 'rgba(250,204,21,0.1)', borderColor: 'rgba(250,204,21,0.3)', color: '#facc15',
+              }}>
+                Luna for Mac is switched off right now. These Macs can't use credits until it is back on.
+              </div>
+            )}
+
+            {localList && localList.agents.length === 0 && !localFailed && (
+              <div
+                className="rounded-2xl p-8 border text-center"
+                style={{ background: 'var(--surface)', borderColor: 'var(--ink-lighter)' }}
+              >
+                <Laptop size={40} className="mx-auto mb-3" style={{ color: 'var(--moon)', opacity: 0.5 }} />
+                <h3 className="text-lg font-semibold mb-2" style={{ color: 'var(--text)' }}>No Macs yet</h3>
+                <p className="text-sm" style={{ color: 'var(--text-dim)' }}>
+                  A Mac shows up here once Luna for Mac is signed in with this account.
+                </p>
+              </div>
+            )}
+
+            {localList && localList.agents.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {localList.agents.map(agent => (
+                  <LocalAgentCard
+                    key={agent.id}
+                    agent={agent}
+                    now={localNow}
+                    noCredits={billing != null && billing.posted_balance_credits <= 0}
+                    onRename={handleLocalRename}
+                    onDisconnect={handleLocalDisconnect}
+                    onRemove={handleLocalRemove}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
         )}
       </main>
     </div>
