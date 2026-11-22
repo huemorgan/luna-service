@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +32,19 @@ def day_start(now: datetime) -> datetime:
 def month_start(now: datetime) -> datetime:
     """Start of the UTC month of ``now``."""
     return day_start(now).replace(day=1)
+
+
+def next_day_start(now: datetime) -> datetime:
+    """When the UTC day of ``now`` ends: the moment a daily limit resets."""
+    return day_start(now) + timedelta(days=1)
+
+
+def next_month_start(now: datetime) -> datetime:
+    """When the UTC month of ``now`` ends: the moment a monthly limit resets."""
+    start = month_start(now)
+    if start.month == 12:
+        return start.replace(year=start.year + 1, month=1)
+    return start.replace(month=start.month + 1)
 
 
 async def account_charged_credits(

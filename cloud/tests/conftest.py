@@ -385,3 +385,71 @@ async def local_agent_policy(db_session: AsyncSession):
         local_agents.invalidate_policy_cache()
 
     return _set
+
+
+# ── Local agents: a linked Mac, a signed-in member, recorded usage ───────────
+# Shared by test_local_agent_devices.py, test_local_agent_dashboard.py and
+# test_billing_usage.py.
+
+MAC_DEVICE_ID = "5f0c2d0e-7b1a-4c7e-9a53-2f6f1c1b9a10"
+
+
+def mac_link_body(code: str, **over) -> dict:
+    """Body of ``POST /api/local-agents/link`` as the Mac app sends it."""
+    return {
+        "code": code, "verifier": MAC_VERIFIER, "device_id": MAC_DEVICE_ID,
+        "label": "Studio MacBook", "platform": "macos", "os_version": "15.4",
+        "app_version": "0.1.0", "arch": "arm64", **over,
+    }
+
+
+async def mac_link(http, **over):
+    """Sign in on the Mac, then link it. Returns the link response."""
+    code = (await mac_sign_in(http))["code"]
+    return await http.post("/api/local-agents/link", json=mac_link_body(code, **over))
+
+
+def device_headers(token: str) -> dict:
+    """How a Mac presents its gateway token."""
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest_asyncio.fixture
+async def session_client(_patch_db):
+    """``await session_client(user_id, account_id)``: an HTTP client signed in
+    as that member of that account (the dashboard's point of view)."""
+    from cloud.main import create_app
+
+    clients: list[AsyncClient] = []
+
+    async def _make(user_id, account_id) -> AsyncClient:
+        cookie = _make_session_cookie(str(user_id), str(account_id))
+        client = AsyncClient(
+            transport=ASGITransport(app=create_app()), base_url="http://test",
+            cookies={"luna_session": cookie},
+        )
+        clients.append(client)
+        return client
+
+    yield _make
+    for client in clients:
+        await client.aclose()
+
+
+def billed_call(account_id, agent_id, op: str, credits: int, at: datetime, *, attempts: int = 1) -> list:
+    """Rows of one logical call as the gateway records it: an event per
+    attempt (``"{operation}:{attempt}"``) and one rated charge keyed by the
+    operation. ``call_id`` is deliberately a different id, as in production.
+    The billing account must exist."""
+    from cloud.billing.models import BillableEvent, RatedCharge
+
+    rows: list = [
+        BillableEvent(
+            source_idempotency_key=f"{op}:{n}", call_id=f"tenant-{op}", account_id=account_id,
+            agent_id=agent_id, service="llm", sku="llm.test", context="agent",
+            attempt_number=n, event_at=at,
+        )
+        for n in range(1, attempts + 1)
+    ]
+    rows.append(RatedCharge(logical_call_id=op, account_id=account_id, credits=credits, created_at=at))
+    return rows

@@ -12,28 +12,13 @@ import pytest
 from cloud.billing import ledger, usage
 from cloud.billing.models import AgentCreditLimit, AgentLimitPeriod, BillableEvent, RatedCharge
 from cloud.db.models import Account, Agent, Membership
+from cloud.tests.conftest import billed_call as call
 
 pytestmark = pytest.mark.asyncio
 
 NOW = datetime(2026, 11, 22, 10, 30, tzinfo=timezone.utc)
 DAY = datetime(2026, 11, 22, tzinfo=timezone.utc)
 MONTH = datetime(2026, 11, 1, tzinfo=timezone.utc)
-
-
-def call(account_id, agent_id, op: str, credits: int, at: datetime, *, attempts: int = 1) -> list:
-    """One logical call as the gateway records it: an event per attempt
-    (``"{operation}:{attempt}"``) and one rated charge keyed by the operation.
-    ``call_id`` is deliberately a different id, as in production."""
-    rows: list = [
-        BillableEvent(
-            source_idempotency_key=f"{op}:{n}", call_id=f"tenant-{op}", account_id=account_id,
-            agent_id=agent_id, service="llm", sku="llm.test", context="agent",
-            attempt_number=n, event_at=at,
-        )
-        for n in range(1, attempts + 1)
-    ]
-    rows.append(RatedCharge(logical_call_id=op, account_id=account_id, credits=credits, created_at=at))
-    return rows
 
 
 async def test_day_and_month_start_are_utc():
@@ -43,8 +28,12 @@ async def test_day_and_month_start_are_utc():
     assert usage.month_start(late) == MONTH
     assert usage.day_start(NOW) == DAY and usage.month_start(NOW) == MONTH
     # The same periods the ledger meters limits by.
-    assert ledger._day_period(NOW)[0] == usage.day_start(NOW)
-    assert ledger._month_period(NOW)[0] == usage.month_start(NOW)
+    for when in (NOW, late, datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc),
+                 datetime(2028, 2, 29, 12, tzinfo=timezone.utc)):
+        assert ledger._day_period(when) == (usage.day_start(when), usage.next_day_start(when))
+        assert ledger._month_period(when) == (usage.month_start(when), usage.next_month_start(when))
+    assert usage.next_month_start(datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)) == datetime(
+        2027, 1, 1, tzinfo=timezone.utc)
 
 
 async def test_charged_credits_by_agent(db_session, account, admin_user, sample_agent):
