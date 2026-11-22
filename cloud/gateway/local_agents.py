@@ -9,7 +9,9 @@ proxy and the same ledger as a hosted Luna. This module owns:
   nothing until the owner turns the feature on, and turning it off again is the
   kill switch;
 - small helpers shared by the routes: ``is_local``, ``agent_kind_cached``,
-  ``refuse_if_local``, ``iso_utc``.
+  ``refuse_if_local``, ``iso_utc``;
+- ``build_local_bundle``, the only producer of configuration for a local
+  agent. It never returns a real provider key.
 
 Everything here fails closed: a stored policy that does not validate switches
 the feature off, it never falls back to something more permissive.
@@ -17,6 +19,8 @@ the feature off, it never falls back to something more permissive.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
 import time
@@ -39,11 +43,16 @@ from pydantic import (
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from cloud.db.models import Agent, AppSetting
+from cloud import config as cloud_config
+from cloud.db.models import Agent, AppSetting, GatewayService
+from cloud.gateway.keys import has_active_key
+from cloud.provisioning.image_defaults import resolved_default_config
 from cloud.provisioning.model_catalog import (
     FAST_KIND,
     PRIMARY_KIND,
     _in_catalog,
+    cached_system_catalog,
+    resolve_default_heads,
     system_catalog,
 )
 
@@ -65,6 +74,12 @@ MAX_CAP_OVERRIDES = 500
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _HEAD_RE = re.compile(r"^[a-z0-9][a-z0-9-]*:\S+$")
+
+# Environment variable names a bundle may carry. The Mac app applies a bundle
+# only when every name has this shape, so a service whose names do not fit is
+# left out here rather than making the app reject the whole bundle.
+_BASE_URL_ENV_RE = re.compile(r"^(LUNA_)?[A-Z0-9]+(_[A-Z0-9]+)*_BASE_URL$")
+_KEY_ENV_RE = re.compile(r"^(LUNA_)?[A-Z0-9]+(_[A-Z0-9]+)*_API_KEY$")
 
 
 # ── Policy ────────────────────────────────────────────────────────────────────
@@ -448,3 +463,84 @@ def iso_utc(dt: datetime | None) -> str | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ── Config bundle ─────────────────────────────────────────────────────────────
+
+
+def _env_names(name: str, shape: re.Pattern[str]) -> list[str] | None:
+    """The row's variable name plus its alias without the ``LUNA_`` prefix
+    (the SDK-standard name). None when a name does not have the allowed shape."""
+    names = [name]
+    if name.startswith("LUNA_"):
+        names.append(name.removeprefix("LUNA_"))
+    if not all(shape.match(n) for n in names):
+        return None
+    return names
+
+
+async def build_local_bundle(db: AsyncSession, agent: Agent, policy: LocalAgentPolicy) -> dict:
+    """Configuration for a local agent: where the gateway is, which providers
+    it may use through it, the model catalog and the default heads.
+
+    It holds no secret. The device's token is returned next to the bundle by
+    the caller, never inside it. This function deliberately does not use the
+    hosted env builder (``provision_env.build_gateway_env``): that one copies
+    real keys from the control plane's environment, from ``extra_env`` and from
+    env-mode plugin bindings. Here only four plain columns of
+    ``gateway_services`` are selected, the key pool is asked a yes/no question,
+    and neither the process environment nor any decrypt function is touched.
+    """
+    base = cloud_config.get_settings().base_url.rstrip("/")
+    allowed = set(policy.allowed_services)
+
+    rows = (await db.execute(
+        select(
+            GatewayService.slug,
+            GatewayService.display_name,
+            GatewayService.luna_env_base_url_var,
+            GatewayService.luna_env_key_var,
+        ).where(GatewayService.enabled.is_(True)).order_by(GatewayService.slug)
+    )).all()
+
+    providers: list[dict] = []
+    for slug, display_name, base_url_var, key_var in rows:
+        if slug not in allowed:
+            continue
+        if not await has_active_key(db, slug, agent.id):
+            continue
+        base_url_env = _env_names(base_url_var, _BASE_URL_ENV_RE)
+        key_env = _env_names(key_var, _KEY_ENV_RE)
+        if base_url_env is None or key_env is None:
+            log.warning("local bundle: service %s left out, its env names are not usable", slug)
+            continue
+        providers.append({
+            "slug": slug,
+            "display_name": display_name,
+            "base_url": f"{base}/proxy/{slug}",
+            "base_url_env": base_url_env,
+            "key_env": key_env,
+        })
+
+    offered = {p["slug"] for p in providers}
+    catalog = [e for e in await cached_system_catalog(db) if e.get("provider") in offered]
+
+    heads = resolve_default_heads(
+        catalog, None, agent.config_overrides, await resolved_default_config(db),
+    )
+    for key, role, kind in _HEAD_KINDS:
+        head = split_head(getattr(policy, key))
+        if head is not None and _in_catalog(catalog, head[0], head[1], kind):
+            heads[role] = {"provider": head[0], "model": head[1]}
+
+    body = {
+        "gateway_url": f"{base}/proxy",
+        "host_name": policy.host_name,
+        "providers": providers,
+        # Same serialisation as LUNA_MODEL_CATALOG on a hosted machine, so the
+        # app can pass the string through without re-encoding it.
+        "model_catalog_json": json.dumps(catalog),
+        "default_heads": heads,
+    }
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return {"version": "sha256:" + hashlib.sha256(canonical.encode()).hexdigest(), **body}
