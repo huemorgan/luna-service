@@ -58,6 +58,7 @@ from cloud.billing.stripe_service import (
 )
 from cloud.db.models import Account, Agent, Membership, User
 from cloud.db.session import get_session as get_db_session
+from cloud.gateway import local_agents
 
 log = logging.getLogger(__name__)
 
@@ -232,6 +233,10 @@ async def billing_summary(auth: tuple[User, Account] = Depends(require_active_ac
         payment_due_count = 0
         for a in agents:
             p = period_by_agent.get(a.id)
+            if p is None and local_agents.is_local(a):
+                # A Luna on a user's Mac is not hosted. It is listed here only
+                # when the owner's policy charges it a hosting fee.
+                continue
             if p and p.state == "payment_due":
                 payment_due_count += 1
             hosting.append({
@@ -569,6 +574,9 @@ async def usage_summary(
             per_luna.append({
                 "agent_id": str(a.id),
                 "agent_name": a.name,
+                # "local" for a Luna on a user's Mac; a client can tell it
+                # from a hosted one without a second request.
+                "runtime_kind": a.runtime_kind,
                 "daily": {
                     "used_credits": use.daily_used,
                     "limit_credits": use.daily_limit,

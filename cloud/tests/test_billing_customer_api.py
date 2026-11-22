@@ -321,6 +321,7 @@ async def test_usage_summary_per_luna_covers_every_live_luna(
     assert body["per_luna"] == [
         {
             "agent_id": str(sample_agent.id), "agent_name": "Test Agent",
+            "runtime_kind": "fly-machine",
             "daily": {"used_credits": 75, "limit_credits": 75,
                       "resets_at": daily_end.replace(tzinfo=None).isoformat()},
             "monthly": {"used_credits": 307, "limit_credits": 800,
@@ -329,12 +330,14 @@ async def test_usage_summary_per_luna_covers_every_live_luna(
         },
         {
             "agent_id": str(limited.id), "agent_name": "Limited",
+            "runtime_kind": None,
             "daily": {"used_credits": 0, "limit_credits": 10, "resets_at": None},
             "monthly": {"used_credits": 0, "limit_credits": None, "resets_at": None},
             "warning_threshold_pct": None,
         },
         {
             "agent_id": str(plain.id), "agent_name": "Plain",
+            "runtime_kind": None,
             "daily": {"used_credits": 0, "limit_credits": None, "resets_at": None},
             "monthly": {"used_credits": 0, "limit_credits": None, "resets_at": None},
             "warning_threshold_pct": None,
