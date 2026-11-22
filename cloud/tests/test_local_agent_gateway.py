@@ -32,6 +32,7 @@ from cloud.db.models import (
     GatewayModel,
     GatewayService,
     GatewayTenantToken,
+    PluginCatalogEntry,
     UsageEvent,
 )
 from cloud.gateway import local_agents, local_limits, tokens
@@ -977,3 +978,207 @@ async def test_the_real_token_use_write_runs_in_the_background(
         .where(GatewayTenantToken.token_hash == tokens._hash(mac.token))
     )).scalar_one()
     assert row is not None
+
+
+# ── Discovery and connect ─────────────────────────────────────────────────────
+
+async def _discover(client, token):
+    return await client.get("/api/agent/gateway/services", headers=device_headers(token))
+
+
+async def _connect(client, token, slug):
+    return await client.post(
+        "/api/agent/gateway/connect", json={"slug": slug}, headers=device_headers(token),
+    )
+
+
+async def _advertise_everything(db) -> None:
+    """Both services provisioned by default, and a plugin binding for one."""
+    await db.execute(update(GatewayService).values(provision_by_default=True))
+    db.add(PluginCatalogEntry(
+        plugin_name="plugin-echo", display_name="Echo", tier="default",
+        service_slug="echo-test", key_mode="proxy", enabled=True, category="Echo",
+    ))
+    await db.commit()
+
+
+async def test_discovery_offers_a_mac_only_what_the_proxy_will_serve(
+    anon_client, db_session, link, upstream, hosted_token, local_agent_policy,
+):
+    mac = await link(credits=100)
+    await _advertise_everything(db_session)
+
+    # A hosted agent sees what it always saw.
+    r = await _discover(anon_client, hosted_token)
+    assert r.status_code == 200
+    assert {s["slug"] for s in r.json()} == {"anthropic", "echo-test"}
+
+    r = await _discover(anon_client, mac.token)
+    assert r.status_code == 200
+    assert [s["slug"] for s in r.json()] == ["anthropic"]
+    only = r.json()[0]
+    assert only["status"] == "active" and only["provisioned"] and only["has_key"]
+    assert only["proxy_url"].endswith("/proxy/anthropic")
+    for secret in (POOL_KEY, ECHO_KEY, mac.token):
+        assert secret not in r.text
+
+    # A service the Mac connected while it was allowed is not offered once
+    # the list no longer has it.
+    await db_session.execute(
+        update(Agent).where(Agent.id == mac.agent_id).values(config_overrides={
+            "local": {}, "connected_services": ["echo-test", "anthropic"],
+        })
+    )
+    await db_session.commit()
+    r = await _discover(anon_client, mac.token)
+    assert [s["slug"] for s in r.json()] == ["anthropic"]
+
+    # The list is the policy's.
+    await local_agent_policy(allowed_services=["echo-test"])
+    r = await _discover(anon_client, mac.token)
+    assert [s["slug"] for s in r.json()] == ["echo-test"]
+    await local_agent_policy(allowed_services=[])
+    r = await _discover(anon_client, mac.token)
+    assert r.status_code == 200 and r.json() == []
+
+
+async def test_connect_refuses_a_mac_a_service_outside_the_allow_list(
+    anon_client, db_session, link, upstream, hosted_token,
+):
+    mac = await link(credits=100)
+
+    async def connected() -> list:
+        overrides = (await db_session.execute(
+            select(Agent.config_overrides).where(Agent.id == mac.agent_id)
+        )).scalar_one()
+        return (overrides or {}).get("connected_services") or []
+
+    r = await _connect(anon_client, mac.token, "echo-test")
+    assert r.status_code == 403
+    assert r.json() == {"detail": {
+        "code": "local_service_not_allowed",
+        "message": "Service 'echo-test' is not available for a Luna running on a Mac.",
+    }}
+    # The same answer for a service that does not exist: nothing to learn.
+    r = await _connect(anon_client, mac.token, "no-such-service")
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "local_service_not_allowed"
+    assert await connected() == []
+
+    r = await _connect(anon_client, mac.token, "anthropic")
+    assert r.status_code == 200
+    assert r.json()["connected"] is True and r.json()["slug"] == "anthropic"
+    assert await connected() == ["anthropic"]
+    r = await _discover(anon_client, mac.token)
+    assert [(s["slug"], s["status"]) for s in r.json()] == [("anthropic", "active")]
+
+    # A hosted agent connects what it always could.
+    r = await _connect(anon_client, hosted_token, "echo-test")
+    assert r.status_code == 200 and r.json()["connected"] is True
+    r = await _connect(anon_client, hosted_token, "no-such-service")
+    assert r.status_code == 404
+
+
+async def test_discovery_and_connect_refuse_a_mac_what_the_proxy_refuses(
+    anon_client, db_session, link, upstream, hosted_token, local_agent_policy,
+):
+    mac = await link(credits=100)
+
+    async def both(status_code, code):
+        for r in (await _discover(anon_client, mac.token),
+                  await _connect(anon_client, mac.token, "anthropic")):
+            assert r.status_code == status_code, r.text
+            assert r.json()["detail"]["code"] == code
+
+    await local_agent_policy(enabled=False)
+    await both(401, "local_agents_disabled")
+    assert (await _discover(anon_client, hosted_token)).status_code == 200
+    await local_agent_policy(enabled=True)
+
+    await db_session.execute(
+        update(Account).where(Account.id == mac.account_id).values(status="suspended")
+    )
+    await db_session.commit()
+    await both(403, "account_unavailable")
+    await db_session.execute(
+        update(Account).where(Account.id == mac.account_id).values(status="active")
+    )
+    await db_session.execute(
+        update(Agent).where(Agent.id == mac.agent_id).values(status=local_agents.STATUS_UNLINKED)
+    )
+    await db_session.commit()
+    await both(401, "agent_unlinked")
+    connected = (await db_session.execute(
+        select(Agent.config_overrides).where(Agent.id == mac.agent_id)
+    )).scalar_one()
+    assert "connected_services" not in connected
+
+
+async def test_discovery_and_connect_count_in_the_device_routes_bucket(
+    anon_client, db_session, link, upstream, hosted_token, monkeypatch,
+):
+    clock = Clock()
+    monkeypatch.setattr(local_limits, "_monotonic", clock)
+    mac = await link(credits=100)
+    for _ in range(local_limits.DEVICE_ROUTES_BURST // 2):
+        assert (await _discover(anon_client, mac.token)).status_code == 200
+        assert (await _connect(anon_client, mac.token, "anthropic")).status_code == 200
+
+    r = await _discover(anon_client, mac.token)
+    assert r.status_code == 429
+    assert r.headers["retry-after"] == "1"
+    assert r.json() == {"detail": {
+        "code": "rate_limited",
+        "message": "This Mac is asking too often. Try again shortly.",
+        "retry_after": 1,
+    }}
+    assert (await _connect(anon_client, mac.token, "anthropic")).status_code == 429
+    # It is the bucket of the device's own routes …
+    r = await anon_client.get("/api/agent/local/status", headers=device_headers(mac.token))
+    assert r.status_code == 429
+    # … and not the proxy's.
+    assert (await _call(anon_client, mac.token)).status_code == 200
+
+    clock.advance(1)
+    assert (await _discover(anon_client, mac.token)).status_code == 200
+    assert (await _discover(anon_client, mac.token)).status_code == 429
+
+    # A hosted agent has no bucket.
+    for _ in range(local_limits.DEVICE_ROUTES_BURST + 5):
+        assert (await _discover(anon_client, hosted_token)).status_code == 200
+
+
+# ── The hosted env builder never runs for a Mac ───────────────────────────────
+
+async def test_the_gateway_env_delta_is_skipped_for_a_mac(
+    anon_client, db_session, link, upstream, monkeypatch,
+):
+    from cloud.api import gateway_env_delta
+
+    mac = await link(credits=100)
+    reached: list[str] = []
+
+    async def _never(*args, **kwargs):
+        reached.append("hosted builder")
+        raise AssertionError("the hosted path ran for a local agent")
+    monkeypatch.setattr(gateway_env_delta, "build_gateway_env", _never)
+    monkeypatch.setattr(gateway_env_delta, "_agent_image_config", _never)
+
+    async def token_rows():
+        return (await db_session.execute(
+            select(GatewayTenantToken.token_hash, GatewayTenantToken.revoked_at)
+            .where(GatewayTenantToken.agent_id == mac.agent_id)
+        )).all()
+
+    before = await token_rows()
+    result = await gateway_env_delta.apply_gateway_env_delta(
+        mac.agent_id, marketplace_url="http://mp.test",
+        plugin_name="plugin-x", admin_email="admin@example.com",
+    )
+    assert result == {
+        "plugin_installed": False, "env_pushed": False,
+        "note": "skipped_local", "status": "skipped_local",
+    }
+    assert reached == []
+    assert await token_rows() == before          # no token issued, none revoked
+    assert (await _call(anon_client, mac.token)).status_code == 200

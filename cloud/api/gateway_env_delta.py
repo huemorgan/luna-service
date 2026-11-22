@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from cloud.db.models import Agent, LunaImage
 from cloud.db.session import get_session as get_db_session
+from cloud.gateway import local_agents
 from cloud.gateway.provision_env import build_gateway_env
 
 log = logging.getLogger(__name__)
@@ -56,6 +57,13 @@ async def apply_gateway_env_delta(
         agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
         if not agent:
             result["note"] = "agent_not_found"
+            return result
+        if local_agents.is_local(agent):
+            # A Luna on a user's Mac has no machine to push env to, and the
+            # hosted builder below must never run for it: it would issue a
+            # token that does not expire and put real provider keys in an env.
+            # Its config comes from build_local_bundle alone.
+            result["note"] = result["status"] = "skipped_local"
             return result
         image_config = await _agent_image_config(db, agent)
         # revoke_existing=False: the machine's live token must stay valid until

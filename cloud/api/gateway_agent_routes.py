@@ -17,7 +17,8 @@ from sqlalchemy import select
 
 from cloud.config import get_settings
 from cloud.db import session as db_session
-from cloud.db.models import Agent, GatewayService, PluginCatalogEntry
+from cloud.db.models import Account, Agent, GatewayService, PluginCatalogEntry
+from cloud.gateway import local_agents, local_limits
 from cloud.gateway import tokens as token_svc
 from cloud.gateway.catalog import effective_plugin_names
 from cloud.gateway.keys import has_active_key
@@ -37,6 +38,54 @@ def _bearer(authorization: str | None, x_token: str | None) -> str | None:
 
 class ConnectBody(BaseModel):
     slug: str
+
+
+def _local_refusal(
+    status_code: int, code: str, message: str, *, retry_after: int | None = None,
+) -> HTTPException:
+    """A refusal for a local agent, in the shape of /api/agent/local/*."""
+    if retry_after is None:
+        return HTTPException(status_code, detail={"code": code, "message": message})
+    return HTTPException(
+        status_code,
+        detail={"code": code, "message": message, "retry_after": retry_after},
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+async def _local_policy_or_none(db, agent: Agent) -> local_agents.LocalAgentPolicy | None:
+    """None for a hosted agent, and nothing here runs for one. For a local
+    agent (a Luna on a user's Mac): the policy in force, after the checks the
+    proxy makes on every call, with the same codes, so that discovery never
+    offers what the proxy would refuse: the feature switch and the linked row
+    (401), the account (403), and the device routes' request bucket (429)."""
+    if not local_agents.is_local(agent):
+        return None
+    policy = await local_agents.get_policy(db)
+    if not policy.enabled:
+        raise _local_refusal(
+            status.HTTP_401_UNAUTHORIZED, "local_agents_disabled",
+            "Luna on a Mac is not available right now.",
+        )
+    if agent.deleted_at is not None or agent.status != local_agents.STATUS_LINKED:
+        raise _local_refusal(
+            status.HTTP_401_UNAUTHORIZED, "agent_unlinked",
+            "This Mac is no longer linked. Sign in again.",
+        )
+    account_status = (await db.execute(
+        select(Account.status).where(Account.id == agent.account_id)
+    )).scalar_one_or_none()
+    if account_status != "active":
+        raise _local_refusal(
+            status.HTTP_403_FORBIDDEN, "account_unavailable", "This account is not available.",
+        )
+    wait = local_limits.check_device_routes(agent.id)
+    if wait is not None:
+        raise _local_refusal(
+            status.HTTP_429_TOO_MANY_REQUESTS, "rate_limited",
+            "This Mac is asking too often. Try again shortly.", retry_after=wait,
+        )
+    return policy
 
 
 @router.get("/services")
@@ -59,9 +108,14 @@ async def discover_services(
         if not agent:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Unknown agent")
 
-        # Effective plugins for this agent need the image's baked plugin_set.
-        from cloud.api.gateway_env_delta import _agent_image_config
-        image_config = await _agent_image_config(db, agent)
+        local_policy = await _local_policy_or_none(db, agent)
+        if local_policy is None:
+            # Effective plugins for this agent need the image's baked plugin_set.
+            from cloud.api.gateway_env_delta import _agent_image_config
+            image_config = await _agent_image_config(db, agent)
+        else:
+            # A Luna on a Mac runs no hosted image: nothing is baked for it.
+            image_config = None
         plugin_names = effective_plugin_names(image_config, agent.config_overrides)
 
         services = (await db.execute(
@@ -102,6 +156,11 @@ async def discover_services(
             if slug in svc_by_slug:
                 advertised.add(slug)
                 provisioned_slugs.add(slug)
+
+        if local_policy is not None:
+            # Only what the proxy will serve for a Mac: a virtual key for any
+            # other service would be refused there with a 403.
+            advertised &= set(local_policy.allowed_services)
 
         out = []
         for slug in sorted(advertised):
@@ -155,6 +214,14 @@ async def connect_service(
         agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
         if not agent:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Unknown agent")
+
+        local_policy = await _local_policy_or_none(db, agent)
+        if local_policy is not None and slug not in local_policy.allowed_services:
+            # Before the lookup: a Mac learns nothing about services outside its list.
+            raise _local_refusal(
+                status.HTTP_403_FORBIDDEN, "local_service_not_allowed",
+                f"Service '{slug}' is not available for a Luna running on a Mac.",
+            )
 
         svc = (await db.execute(
             select(GatewayService).where(
