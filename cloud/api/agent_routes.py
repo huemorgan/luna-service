@@ -19,6 +19,7 @@ from cloud.auth.deps import require_active_account
 from cloud.config import get_settings
 from cloud.db.models import Account, Agent, LunaImage, User
 from cloud.db.session import get_session as get_db_session
+from cloud.gateway import local_agents
 from cloud.storage.r2 import list_prefix_stats, r2_configured
 
 log = logging.getLogger(__name__)
@@ -207,14 +208,20 @@ async def _tenant_request(
 
 
 @router.get("")
-async def list_agents(auth: tuple[User, Account] = Depends(require_active_account)):
+async def list_agents(
+    include_local: bool = False,
+    auth: tuple[User, Account] = Depends(require_active_account),
+):
+    """The account's hosted Lunas. A Luna on a user's Mac is left out unless
+    the caller asks with ``?include_local=1``: clients written before local
+    agents existed treat every row as a machine they can open and start."""
     _, account = auth
+    conditions = [Agent.account_id == account.id, Agent.deleted_at.is_(None)]
+    if not include_local:
+        conditions.append(local_agents.hosted_only())
     async with get_db_session() as db:
         agents = (await db.execute(
-            select(Agent).where(
-                Agent.account_id == account.id,
-                Agent.deleted_at.is_(None),
-            ).order_by(Agent.created_at)
+            select(Agent).where(*conditions).order_by(Agent.created_at)
         )).scalars().all()
         latest = await _main_image_version(db)
 
@@ -263,10 +270,13 @@ async def create_agent(
         elif config is not None and await billing_grants.is_trial_account(db, account.id):
             cap = billing_grants.active_luna_cap(config)
         if cap is not None:
+            # The cap is on hosted Lunas. A Luna on a user's Mac has its own
+            # cap (local_agents policy) and does not use up this one.
             active = (await db.execute(
                 select(Agent).where(
                     Agent.account_id == account.id,
                     Agent.deleted_at.is_(None),
+                    local_agents.hosted_only(),
                 )
             )).scalars().all()
             if len(active) >= cap:
@@ -401,6 +411,7 @@ async def start_agent(
         )).scalar_one_or_none()
         if not agent:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+        local_agents.refuse_if_local(agent, "Starting a machine")
         latest = await _main_image_version(db)
         if agent.status == "running":
             return _agent_dict(agent, latest)
@@ -452,6 +463,7 @@ async def stop_agent(
         )).scalar_one_or_none()
         if not agent:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+        local_agents.refuse_if_local(agent, "Stopping a machine")
         latest = await _main_image_version(db)
         if agent.status == "stopped":
             return _agent_dict(agent, latest)
@@ -490,6 +502,9 @@ async def retry_agent(
         )).scalar_one_or_none()
         if not agent:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+        # Before anything is written: a retry would mark the row
+        # "provisioning" and start building a machine for it.
+        local_agents.refuse_if_local(agent, "Retrying provisioning")
 
         agent.status = "provisioning"
         agent.error_message = None
@@ -531,6 +546,7 @@ async def upgrade_check(
         )).scalar_one_or_none()
         if not agent:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+        local_agents.refuse_if_local(agent, "Upgrading a machine")
         target = (await db.execute(
             select(LunaImage).where(
                 LunaImage.is_main == True,  # noqa: E712
@@ -615,6 +631,7 @@ async def upgrade_agent(
         )).scalar_one_or_none()
         if not agent:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+        local_agents.refuse_if_local(agent, "Upgrading a machine")
         if not agent.runtime_ref:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Agent has no machine to upgrade")
 
@@ -706,7 +723,6 @@ async def destroy_agent(
         # for the current period stands (no partial-month refund).
         from cloud.billing import hosting as billing_hosting
         from cloud.billing.worker import enqueue as billing_enqueue
-        from cloud.gateway import local_agents
 
         is_local = local_agents.is_local(agent)
         agent.deleted_at = datetime.now(timezone.utc)
@@ -838,6 +854,9 @@ async def get_agent_details(
         )).scalar_one_or_none()
         if not agent:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+        # The page is about a machine and its storage; a Luna on a Mac has
+        # neither, and the refresh below would ask the object store about it.
+        local_agents.refuse_if_local(agent, "The machine details page")
 
         creator = (await db.execute(
             select(User).where(User.id == agent.creator_id)

@@ -41,7 +41,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cloud import config as cloud_config
@@ -446,6 +446,13 @@ def invalidate_agent_kind_cache(agent_id: uuid.UUID | None = None) -> None:
 def is_local(agent: Any) -> bool:
     """True for an agent row that is a Luna on a user's own machine."""
     return getattr(agent, "runtime_kind", None) == LOCAL_RUNTIME_KIND
+
+
+def hosted_only() -> Any:
+    """SQL condition for "not a Luna on a user's own machine". A hosted row
+    may have no ``runtime_kind`` yet (it is set when the machine exists), and
+    ``!=`` alone would drop those rows."""
+    return or_(Agent.runtime_kind.is_(None), Agent.runtime_kind != LOCAL_RUNTIME_KIND)
 
 
 def refuse_if_local(agent: Any, feature: str) -> None:
