@@ -313,7 +313,11 @@ async def test_usage_summary_per_luna_covers_every_live_luna(
     ])
     await db_session.commit()
 
-    body = (await admin_client.get("/api/billing/usage/summary?range=28d")).json()
+    # The range is given as dates: on the last days of a month "28d" no longer
+    # reaches back to the charge from last month.
+    span = {"range": "custom", "start": (month - timedelta(days=3)).isoformat(),
+            "end": (now + timedelta(hours=1)).isoformat()}
+    body = (await admin_client.get("/api/billing/usage/summary", params=span)).json()
     assert body["today_credits"] == 75
     assert body["month_credits"] == 75
     assert body["used_credits"] == 575
