@@ -1,15 +1,18 @@
 # 083 — Execution summary (local agents)
 
-Written 2026-11-22. The work is on branch `mac-app/local-agents`, cut from `ba7c254`
-(`origin/main`, re-checked against the remote on 2026-11-22: unchanged). It is 43 commits including
-the one that adds this folder. **Nothing is merged, pushed or deployed.** The feature is off by
-default (`enabled: false`), so merging changes nothing for a hosted Luna until the owner turns it
-on. The longer records, one per package, are in luna-mac
+Written 2026-11-22; the section "Merge" at the end was added on 2026-11-27. The work is on branch
+`mac-app/local-agents`, cut from `ba7c254` (`origin/main`, re-checked against the remote on
+2026-11-22 and again on 2026-11-27: unchanged). It is 43 commits including the one that adds this
+folder. **It was merged into `main` on 2026-11-27, on the owner's approval of that day, together
+with one commit that corrects a test and one that writes the record of the merge.** The feature is
+off by default (`enabled: false`), so the merge changes nothing for a hosted Luna until the owner
+turns it on. The longer records, one per package, are in luna-mac
 `plan/005-gateway-sign-in-and-credits/execution/5a-*.md`.
 
-The branch lives in a work clone and reaches this repo as 43 patches (luna-mac
-`patches/luna-service/0001-*.patch` to `0043-*.patch`). `git am` gives every commit a new hash, so
-this file names commits by patch number; the subject lines are the same.
+The branch lives in a work clone and is kept as 43 patches (luna-mac
+`patches/luna-service/0001-*.patch` to `0043-*.patch`). This file names commits by patch number;
+the subject lines are the same. For the merge the branch itself was fetched from the work clone,
+so the commits on `main` are the commits of the branch.
 
 ## Outcome
 
@@ -128,3 +131,45 @@ after the revoke in removal (2).
    them do not. Strip or keep when applying.
 10. Before applying: `git fetch`, and if `origin/main` moved, re-check that migration `0023` and
     plan folder `083` are still free.
+
+## Merge — 2026-11-27
+
+- Approval: the owner gave it on 2026-11-27 in the chat of the Luna for Mac project (recorded at
+  the top of `PLAN.md`). It covers the merge into `main` and the deploy that the push starts, with
+  the feature off. It does not cover turning the feature on.
+- `origin/main` still stood at `ba7c254`. `main` was moved forward over the 43 commits of the
+  branch, one commit that corrects a test (next point) and the commit that writes this section.
+  No commit of the branch was changed, nothing was renumbered, and there is no merge commit. The
+  five commits of 5a-1 keep their co-author trailer (open issue 9). Open issue 10 was checked:
+  migration `0023` and plan folder `083` were still free.
+- Before the push the suite ran once more on fresh clones of `ba7c254` and of the branch, with the
+  command under "Tests", no network beyond loopback and no `.env` file. On 2026-11-27 one test of
+  the branch failed, without and with PostgreSQL:
+  `test_billing_customer_api.py::test_usage_summary_per_luna_covers_every_live_luna`
+  (`assert 75 == 575`). It books a charge two days before the first of the month and then asks for
+  the range `28d`, which no longer reaches that charge from the 27th of a month on. The route is
+  right; the dates of the test were not. The 44th commit ("billing tests: the per-Luna summary test
+  holds on the last days of a month") asks for the range by dates and changes no other file. No
+  other test of the branch was found to depend on the day of the month.
+- The runs on the 44 commits (tree `2955154e`), each with 0 failed:
+
+  | Clone | Database | Result |
+  |---|---|---|
+  | `ba7c254` | SQLite | 875 passed, 9 skipped, 1 deselected |
+  | the 44 commits | SQLite | 1452 passed, 24 skipped, 1 deselected |
+  | the 44 commits | SQLite plus PostgreSQL 18.7 on `localhost:5435` | 1475 passed, 1 skipped, 1 deselected |
+
+  The skips are the ones named under "Tests". Migration on a scratch PostgreSQL 18.7: `upgrade
+  head` (`0023`, 56 tables), `downgrade 0022`, `upgrade head`, each ending with 0; the four columns
+  and the index come, go and come again as described under "Tests". The production database is
+  PostgreSQL 16; the migration was not run on that version.
+- `cloud/ui` at the 44th commit, in a fresh clone with Node 22: `npm run build` ends with 0.
+  Between `ba7c254` and that commit nothing changes in `cloud/Dockerfile`, `cloud/render.yaml`,
+  `cloud/pyproject.toml`, `cloud/uv.lock` or the two package files of `cloud/ui`, and the code
+  outside the tests imports no package that the image does not already install.
+- This section and the lines about the approval and the rollout in `PLAN.md` were written after
+  those runs, so the pushed tree differs from the tested one in these two files only.
+- What is said under "Not verified" still holds, with one change: the Mac app now exists. It was
+  tried against a stand-in of this service on loopback, not against this service.
+- Not done with the merge, and not covered by the approval: the feature was not turned on, and
+  nothing was changed on Fly or in any setting of the service.

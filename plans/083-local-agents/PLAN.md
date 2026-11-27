@@ -1,10 +1,16 @@
 # 083 — local-agents: a Luna on the user's Mac spends the account's credits through the gateway
 
 Mirror of the luna-service half of luna-mac `plan/005-gateway-sign-in-and-credits/PLAN.md` (part 5a).
-Branch `mac-app/local-agents`, cut from `ba7c254`. Nothing here is merged, pushed or deployed: the
-branch exists as patches in luna-mac `patches/luna-service/`, and applying them is the owner's
-decision. This file describes the code as it is on the branch, which differs from the first design
-in several places; the differences are listed where they matter.
+Branch `mac-app/local-agents`, cut from `ba7c254`. This file describes the code as it is on the
+branch, which differs from the first design in several places; the differences are listed where
+they matter.
+
+Status: approved. The owner approved it on 2026-11-27 in the chat of the Luna for Mac project
+("Do it!", his answer to the list of what waited on his word: merging the local-model changes into
+Luna, publishing the local-model plugin, and deploying the Mac sign-in changes to luna-service).
+The approval covers the merge of this branch into `main` and the deploy that the push starts, with
+the feature off. It does not cover turning the feature on (Rollout step 6) or anything after it.
+The branch went into `main` on 2026-11-27; "Rollout" says which steps were done.
 
 ## Problem
 
@@ -228,7 +234,8 @@ Hosted behaviour is pinned by tests added to `cloud/tests/test_gateway.py` befor
 
 ## Rollout
 
-Nothing below is done. Each step is the owner's.
+Steps 2 to 4 were done on 2026-11-27, on the approval at the top of this file; what was done is
+written below the list. Step 5 follows the deploy. Steps 6 to 8 are not done and stay the owner's.
 
 1. Review the patches, this plan, the execution summary and the vision amendment.
 2. Confirm in the Render dashboard: `CLOUD_BASE_URL` is `https://luna.com.ai` (every bundle URL is
@@ -246,6 +253,21 @@ Nothing below is done. Each step is the owner's.
    dashboard card.
 8. Widen `allowed_emails` only after the open issues marked "before anyone but the owner" in the
    execution summary are decided.
+
+What was done on 2026-11-27:
+
+- Step 1 is the owner's and is not claimed here.
+- Step 2: `CLOUD_BASE_URL` is `https://luna.com.ai`, and `CLOUD_BILLING_WORKER` is not set, so the
+  worker runs by its default. Both were read through Render's API. Billing seeding and Stripe
+  checkout matter from step 6 on and were not looked at.
+- Step 3: `origin/main` still stood at `ba7c254`, so nothing was rebased or renumbered. The suite
+  ran again on fresh clones, without and with PostgreSQL; the numbers are in the execution summary.
+  That run found one test of this branch that fails from the 27th of a month on, because of its
+  own date arithmetic. One commit on top of the 43 corrects that test and changes no other file.
+- Step 4: `main` was moved forward over those 44 commits and the one that writes this record.
+- Step 5 follows the deploy at once. Its result is recorded in luna-mac
+  `plan/005-gateway-sign-in-and-credits/execution/`, not here: a second push to `main` would
+  deploy a second time.
 
 Rollback: `{"enabled": false}` refuses every Mac within 30 seconds per worker and leaves hosted
 Lunas alone; `POST /api/admin/local-agents/{id}/revoke` ends one device at once; reverting the
