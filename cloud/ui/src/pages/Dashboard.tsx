@@ -18,6 +18,13 @@ interface UserInfo {
   account: { id: string; slug: string; name: string; plan: string } | null;
 }
 
+interface MacDownload {
+  version: string | null;
+  build: string | null;
+  size: number | null;
+  url: string;
+}
+
 interface AgentInfo {
   id: string;
   name: string;
@@ -96,6 +103,7 @@ export default function Dashboard() {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [billing, setBilling] = useState<BillingSummary | null>(null);
   const [grants, setGrants] = useState<Grant[] | null>(null);
+  const [macDownload, setMacDownload] = useState<MacDownload | null>(null);
   const [sparklines, setSparklines] = useState<Record<string, AgentSpark>>({});
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -131,6 +139,8 @@ export default function Dashboard() {
       // Best-effort — the credits bar just doesn't render if billing is off.
       fetch('/api/billing/summary').then(r => r.ok ? r.json() : null).then(setBilling).catch(() => {});
       fetch('/api/billing/grants').then(r => r.ok ? r.json() : null).then(setGrants).catch(() => {});
+      // Luna for Mac download (plan 084) — shown only here, after sign-in.
+      fetch('/api/downloads/mac').then(r => r.ok ? r.json() : null).then(setMacDownload).catch(() => {});
       // Per-Luna 7-day spend for the card sparklines — one batched request.
       fetch('/api/billing/usage/sparklines?range=7d')
         .then(r => r.ok ? r.json() : null)
@@ -304,6 +314,24 @@ export default function Dashboard() {
 
       <main className="max-w-4xl mx-auto px-6 py-10">
         {billing && <CreditsBar billing={billing} grants={grants} />}
+
+        {macDownload && (
+          <a
+            href={macDownload.url}
+            className="flex items-center justify-between gap-3 rounded-xl px-4 py-3 mb-8 border text-sm transition-colors hover:opacity-90"
+            style={{ background: 'var(--surface)', borderColor: 'var(--ink-lighter)', color: 'var(--text)' }}
+            data-testid="mac-download"
+          >
+            <span className="flex items-center gap-2">
+              <Laptop size={16} style={{ color: 'var(--moon)' }} />
+              Download Luna for Mac{macDownload.version ? ` (${macDownload.version})` : ''}
+            </span>
+            <span className="text-xs tabular-nums" style={{ color: 'var(--text-dim)' }}>
+              {macDownload.build ? `build ${macDownload.build}` : ''}
+              {macDownload.size ? ` · ${Math.round(macDownload.size / 1048576)} MB` : ''}
+            </span>
+          </a>
+        )}
 
         {/* Title bar */}
         <div className="flex items-center justify-between mb-8">

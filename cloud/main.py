@@ -30,6 +30,7 @@ from cloud.api.local_agent_routes import device_router as local_agent_device_rou
 from cloud.api.local_agent_routes import link_router as local_agent_link_router
 from cloud.api.local_agent_routes import session_router as local_agent_session_router
 from cloud.api.plugin_catalog_routes import router as plugin_catalog_router
+from cloud.api.downloads_routes import router as downloads_router
 from cloud.api.proxy import router as proxy_router
 from cloud.api.relay_routes import router as relay_router
 from cloud.api.scheduler_agent_routes import router as scheduler_agent_router
@@ -292,6 +293,8 @@ def create_app() -> FastAPI:
     app.include_router(local_agent_device_router)
     app.include_router(local_agent_device_router, prefix="/proxy")
     app.include_router(plugin_catalog_router)
+    # Luna for Mac downloads, signed-in users only (plan 084).
+    app.include_router(downloads_router)
     app.include_router(gateway_agent_router)
     app.include_router(agent_router)
     app.include_router(relay_router)
