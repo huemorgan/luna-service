@@ -18,7 +18,8 @@
   --radius: 12px;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html, body { margin: 0; }
+body { min-height: 100vh; align-items: flex-start; }
 body {
   background: var(--bg);
   color: var(--text);
@@ -100,7 +101,7 @@ section.kind { margin-bottom: 26px; }
 .list { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .cols, .row {
   display: grid;
-  grid-template-columns: 34px minmax(160px, 1.5fr) 84px 84px 84px minmax(140px, 1.2fr) 140px;
+  grid-template-columns: 34px minmax(120px, 1.4fr) 76px 76px 76px minmax(0, 1fr) 150px;
   align-items: center;
   gap: 10px;
   padding: 0 14px;
@@ -175,6 +176,13 @@ section.kind { margin-bottom: 26px; }
 .cards b { display: block; margin-bottom: 4px; }
 .cards span { color: var(--soft); font-size: 13px; }
 
+@media (min-width: 861px) and (max-width: 1180px) {
+  .cols, .row { grid-template-columns: 40px minmax(96px, 1fr) 72px 72px 72px 124px; gap: 8px; padding: 0 12px; }
+  .cols span:nth-child(6) { display: none; }
+  .row .act { grid-column: 6; grid-row: 1; }
+  .row .tags { grid-column: 2 / -1; grid-row: 2; margin: -6px 0 8px; }
+  .row .tags:empty { display: none; }
+}
 @media (max-width: 860px) {
   body { flex-direction: column; }
   .pane { width: auto; height: auto; position: static; flex-direction: row; flex-wrap: wrap; }
