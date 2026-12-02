@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Models · Luna Local mocks</title>
-<link rel="stylesheet" href="mock.css?v=13">
+<link rel="stylesheet" href="mock.css?v=14">
 </head>
 <body>
 <nav class="pane" data-page="models"></nav>
@@ -78,7 +78,7 @@
   </section>
 </main>
 
-<script src="pane.js?v=13"></script>
+<script src="pane.js?v=14"></script>
 <script>
 (function () {
   var MACS = {
@@ -163,12 +163,12 @@
   var LABEL = { quality: "Quality", speed: "Speed", cost: "Cost" };
   function pips(score) { return Math.max(1, Math.min(5, Math.round(score))); }
   function meter(dim, score, free) {
-    if (free) return '<span class="free" title="Runs on this Mac, no cost per message">Local free</span>';
+    if (free) return '<span class="free" title="Runs on this Mac, no cost per message"><span class="long">Local free</span><span class="short">Free</span></span>';
     var n = pips(score), s = "";
     for (var i = 0; i < 5; i++) {
       s += '<svg class="ic ' + (i < n ? "on-" + dim : "off") + '" width="13" height="13" style="color:' + (i < n ? COLOR[dim] : "#000") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (i < n ? 2.25 : 1.75) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[dim] + "</svg>";
     }
-    return '<span class="meter" title="' + LABEL[dim] + ": " + score.toFixed(1) + ' / 5">' + s + "</span>";
+    return '<span class="meter m-' + dim + '" title="' + LABEL[dim] + ": " + score.toFixed(1) + ' / 5"><span class="icons">' + s + '</span><span class="num">' + (dim === "cost" ? "$" : "") + n + "/5</span></span>";
   }
   function tags(m, section, inRec) {
     var t = "";

@@ -221,3 +221,34 @@ section.kind { margin-bottom: 26px; }
 .tip::after { content: ""; position: absolute; left: 12px; top: 100%; border: 6px solid transparent; border-top-color: var(--accent); }
 .name .nm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .name .nm .tag { font-weight: 400; }
+
+/* ---- responsive detail: the narrower the page, the less each line says ---- */
+.meter .num, .free .short { display: none; }
+.num { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.m-quality .num { color: #a78bfa; } .m-speed .num { color: #fbbf24; } .m-cost .num { color: #34d399; }
+/* step 1, up to 1180px: icons become numbers, the job labels go */
+@media (max-width: 1180px) {
+  .meter .icons { display: none; }
+  .meter .num { display: inline; }
+  .tag.job { display: none; }
+}
+@media (min-width: 861px) and (max-width: 1180px) {
+  .cols, .row { grid-template-columns: 40px minmax(110px, 1fr) 58px 58px 64px 124px; }
+}
+/* step 2, up to 1000px: "Tested with Luna" goes too */
+@media (max-width: 1000px) {
+  .name .tag.tested { display: none; }
+  .free .long { display: none; } .free .short { display: inline; }
+}
+/* step 3, phones: no provider line, the numbers sit on one line under the name */
+@media (max-width: 860px) {
+  .name .where { display: none; }
+  .row { grid-template-columns: 30px auto auto auto 1fr auto; column-gap: 12px; row-gap: 2px; }
+  .row .pick { grid-row: 1 / span 2; }
+  .row .name { grid-column: 2 / 6; grid-row: 1; }
+  .row .meter { grid-row: 2; grid-column: auto; justify-content: flex-start; }
+  .row .act { grid-column: 6; grid-row: 1 / span 2; }
+  .row .tags { grid-column: 2 / -1; grid-row: 3; }
+  .row .tags:empty { display: none; }
+  .row .setup { grid-row: 4; padding-left: 0; }
+}
