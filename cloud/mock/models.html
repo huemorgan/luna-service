@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Models · Luna Local mocks</title>
-<link rel="stylesheet" href="mock.css?v=12">
+<link rel="stylesheet" href="mock.css?v=13">
 </head>
 <body>
 <nav class="pane" data-page="models"></nav>
@@ -78,7 +78,7 @@
   </section>
 </main>
 
-<script src="pane.js?v=12"></script>
+<script src="pane.js?v=13"></script>
 <script>
 (function () {
   var MACS = {
@@ -173,7 +173,6 @@
   function tags(m, section, inRec) {
     var t = "";
     if (inRec) t += '<span class="tag job">' + JOB[section] + "</span>";
-    if (m.tested) t += '<span class="tag tested">Tested with Luna</span>';
     if (m.local) {
       var f = fit(m);
       if (f === "tight") t += '<span class="tag tight">Tight fit</span>';
@@ -234,7 +233,7 @@
     var where = m.local ? "On this Mac" : m.where;
     return '<div class="row' + (ok ? "" : " off") + (state.open === m.id ? " open" : "") + '" data-row="' + m.id + '" title="' + rowHint(m, ok) + '">' +
       pick +
-      '<span class="name">' + m.name + '<span class="where">' + where + "</span></span>" +
+      '<span class="name"><span class="nm">' + m.name + (m.tested ? '<span class="tag tested">Tested with Luna</span>' : "") + '</span><span class="where">' + where + "</span></span>" +
       meter("quality", m.brain) + meter("speed", m.speed) + meter("cost", m.cost || 0, m.local) + tags(m, section, inRec) +
       '<span class="act">' + action(m, inRec) + "</span>" +
       (m.local ? localPanel(m) : (!ok ? setup(m) : "")) +
