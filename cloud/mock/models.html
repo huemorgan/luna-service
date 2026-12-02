@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Models · Luna Local mocks</title>
-<link rel="stylesheet" href="mock.css?v=14">
+<link rel="stylesheet" href="mock.css?v=15">
 </head>
 <body>
 <nav class="pane" data-page="models"></nav>
@@ -32,7 +32,7 @@
     <span class="icon">🖥️</span>
     <div><b id="macName">Mac Studio</b> <span class="soft" id="macRam">96 GB memory, Apple silicon</span><br>
       <span class="soft">Recommendations below are picked for this Mac.</span></div>
-    <div class="gw"><span id="gwText">Gateway not connected</span><br><span class="soft" id="gwSub">Cloud models need a key or the gateway</span></div>
+    <div class="gw"><span id="gwText">Gateway not connected</span><br><span class="soft" id="gwSub">Cloud models need a key or the gateway</span><br><button class="btn primary gwbtn" id="gwBtn" data-connect="1">Connect to Luna Gateway</button></div>
   </div>
 
   <section class="kind">
@@ -78,7 +78,7 @@
   </section>
 </main>
 
-<script src="pane.js?v=14"></script>
+<script src="pane.js?v=15"></script>
 <script>
 (function () {
   var MACS = {
@@ -246,6 +246,7 @@
     document.getElementById("macRam").textContent = mac.ram + " GB memory, Apple silicon";
     document.getElementById("gwText").textContent = state.gw ? "Gateway connected" : "Gateway not connected";
     document.getElementById("gwSub").textContent = state.gw ? "Every cloud model is unlocked, paid from Luna credits" : "Cloud models need a key or the gateway";
+    document.getElementById("gwBtn").hidden = state.gw;
     var rec = [], rest = { chat: [], mem: [], bg: [] };
     [["chat", CHAT], ["mem", MEM], ["bg", BG]].forEach(function (pair) {
       pair[1].forEach(function (m) { (isRec(m, pair[0]) ? rec : rest[pair[0]]).push(m); });

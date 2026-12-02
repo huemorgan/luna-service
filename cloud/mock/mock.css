@@ -252,3 +252,6 @@ section.kind { margin-bottom: 26px; }
   .row .tags:empty { display: none; }
   .row .setup { grid-row: 4; padding-left: 0; }
 }
+.mac .gwbtn { margin-top: 8px; }
+.mac .gwbtn[hidden] { display: none; }
+@media (max-width: 860px) { .mac { flex-wrap: wrap; } .mac .gw { margin-left: 0; text-align: left; width: 100%; } }
