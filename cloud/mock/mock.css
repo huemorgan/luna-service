@@ -255,3 +255,4 @@ section.kind { margin-bottom: 26px; }
 .mac .gwbtn { margin-top: 8px; }
 .mac .gwbtn[hidden] { display: none; }
 @media (max-width: 860px) { .mac { flex-wrap: wrap; } .mac .gw { margin-left: 0; text-align: left; width: 100%; } }
+.kind-head { margin-bottom: 10px; }
