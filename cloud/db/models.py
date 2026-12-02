@@ -279,6 +279,34 @@ class GatewayTenantToken(Base):
     link_jti: Mapped[str | None] = mapped_column(Text)
 
 
+class LocalAgentDeviceLink(Base):
+    """A Luna for Mac link by one-time code (luna-mac plan 028).
+
+    The app asks for a link (``POST /api/local-agents/device-link``) with a
+    PKCE challenge, shows the code, and opens ``/link/mac?code=…`` in the
+    browser; a signed-in person approves it there, and the app's poll (with
+    the verifier) gets the device token, minted then. The code is kept as a
+    sha256 only. ``status``: pending, approved, denied, cancelled, used.
+    """
+
+    __tablename__ = "local_agent_device_links"
+    __table_args__ = (
+        Index("uq_local_agent_device_links_code", "user_code_hash", unique=True),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_code_hash: Mapped[str] = mapped_column(Text)
+    challenge: Mapped[str] = mapped_column(Text)
+    device: Mapped[dict] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(Text, default="pending")
+    user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"))
+    account_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_poll_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class UsageEvent(Base):
     """One row per proxied request. billable=False for BYOK passthrough."""
 
