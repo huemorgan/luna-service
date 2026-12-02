@@ -192,6 +192,22 @@
       "</div></div>";
   }
 
+  function rowHint(m, ok) {
+    if (ok) return "Click to choose";
+    if (m.local) return "Click for details and install";
+    return state.gw ? "Click to add on the gateway" : "Click to set up";
+  }
+  function localPanel(m) {
+    var id = readyId(m), f = fit(m), ram = MACS[state.mac].ram;
+    var fitText = f === "fits" ? "Fits this Mac comfortably." : f === "tight" ? "Fits, but leaves little room for other apps." : "Needs more memory than this Mac has.";
+    return '<div class="setup"><div class="opts"><div class="opt">' +
+      "<h4>" + m.name + " on this Mac</h4>" +
+      "<p>Download " + m.size + " GB. Needs about " + m.need + " GB of memory while it runs; this Mac has " + ram + " GB. " + fitText + "</p>" +
+      (m.tested ? "<p>Tested with Luna in the full test suite.</p>" : "<p>Not tested with Luna yet.</p>") +
+      (state.ready[id] ? '<span class="state">Installed</span>' :
+        '<button class="btn primary" data-install="' + id + '"' + (f === "big" ? " disabled" : "") + ">Install · " + m.size + " GB</button>") +
+      "</div></div></div>";
+  }
   function rows(list, section, el) {
     var html = "";
     list.forEach(function (m) {
@@ -204,12 +220,12 @@
         pick = '<input type="radio" name="' + section + '" data-' + section + '="' + m.id + '"' + (cur === m.id && ok ? " checked" : "") + (ok ? "" : " disabled") + ">";
       }
       var where = m.local ? "On this Mac · " + m.size + " GB" : m.where;
-      html += '<div class="row' + (ok ? "" : " off") + (state.open === m.id ? " open" : "") + '">' +
+      html += '<div class="row' + (ok ? "" : " off") + (state.open === m.id ? " open" : "") + '" data-row="' + m.id + '" data-section="' + section + '" title="' + rowHint(m, ok) + '">' +
         pick +
         '<span class="name">' + m.name + '<span class="where">' + where + "</span></span>" +
         brain(m.brain) + cost(m) + tags(m, section) +
         '<span class="act">' + action(m) + "</span>" +
-        (!m.local && !state.gw ? setup(m) : "") +
+        (m.local ? localPanel(m) : (!state.gw ? setup(m) : "")) +
         "</div>";
     });
     el.innerHTML = html;
@@ -253,7 +269,13 @@
 
   document.addEventListener("click", function (e) {
     var b = e.target.closest("button, input");
-    if (!b) return;
+    if (!b) {
+      var r = e.target.closest(".row");
+      if (!r || e.target.closest(".setup")) return;
+      rowClick(r.dataset.row, r.dataset.section);
+      render();
+      return;
+    }
     var d = b.dataset;
     if (d.mac) { state.mac = d.mac; segOn("macSeg", b); }
     else if (d.gw) { state.gw = d.gw === "1"; state.open = null; segOn("gwSeg", b); }
@@ -272,6 +294,21 @@
     else return;
     render();
   });
+  function rowClick(id, section) {
+    var list = section === "chat" ? CHAT : section === "mem" ? MEM : BG;
+    var m = list.filter(function (x) { return x.id === id; })[0];
+    if (isReady(m)) {
+      state.open = null;
+      if (section === "chat") state.shown[id] = !state.shown[id];
+      else if (section === "mem") state.mem = id;
+      else state.bg = id;
+    } else if (!m.local && state.gw) {
+      state.added[readyId(m)] = true;
+      if (section === "chat") state.shown[id] = true;
+    } else {
+      state.open = state.open === id ? null : id;
+    }
+  }
   function segOn(segId, btn) {
     document.querySelectorAll("#" + segId + " button").forEach(function (x) { x.classList.toggle("on", x === btn); });
   }

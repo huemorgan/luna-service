@@ -107,6 +107,11 @@ section.kind { margin-bottom: 26px; }
 }
 .cols { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; height: 32px; border-bottom: 1px solid var(--line); }
 .row { min-height: 48px; border-bottom: 1px solid var(--line); }
+.row { cursor: pointer; transition: background 0.12s; }
+.row:hover { background: rgba(139, 108, 246, 0.09); box-shadow: inset 3px 0 0 var(--accent); }
+.row:hover .name { color: var(--text); }
+.row.open:hover { background: rgba(139, 108, 246, 0.07); }
+.row .setup { cursor: default; }
 .row:last-child { border-bottom: 0; }
 .row.off .name { color: var(--faint); }
 .row input[type=checkbox], .row input[type=radio] { width: 16px; height: 16px; accent-color: var(--accent); }
