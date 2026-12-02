@@ -12,7 +12,7 @@
 <main>
   <h1>Models</h1>
   <p class="lead">Every model Luna uses, in one list per job. Tick a model to show it in the chat's model menu.</p>
-  <div class="mocknote">Mock. Clicks only change this page. Brain scores for local models are samples.</div>
+  <div class="mocknote">Mock. Clicks only change this page. Quality and speed for local models are samples.</div>
 
   <div class="demo">
     <span class="label">Try it as</span>
@@ -36,28 +36,28 @@
   </div>
 
   <section class="kind">
-    <div class="kind-head"><h2>Chat models</h2><span class="rec" id="recChat"></span></div>
+    <div class="kind-head"><h2>Chat models</h2></div>
     <p class="why">Answer you in chat. You can tick as many as you like; they all show in the chat's model menu.</p>
     <div class="list">
-      <div class="cols"><span>Menu</span><span>Model</span><span>Brain</span><span>Cost</span><span></span><span class="act">Status</span></div>
+      <div class="cols"><span>Menu</span><span>Model</span><span class="h-q">Quality</span><span class="h-s">Speed</span><span class="h-c">Cost</span><span></span><span class="act">Status</span></div>
       <div id="chatRows"></div>
     </div>
   </section>
 
   <section class="kind">
-    <div class="kind-head"><h2>Memory model</h2><span class="rec" id="recMem"></span></div>
+    <div class="kind-head"><h2>Memory model</h2></div>
     <p class="why">Turns what Luna remembers into something it can search. Luna uses one at a time.</p>
     <div class="list">
-      <div class="cols"><span>Use</span><span>Model</span><span>Brain</span><span>Cost</span><span></span><span class="act">Status</span></div>
+      <div class="cols"><span>Use</span><span>Model</span><span class="h-q">Quality</span><span class="h-s">Speed</span><span class="h-c">Cost</span><span></span><span class="act">Status</span></div>
       <div id="memRows"></div>
     </div>
   </section>
 
   <section class="kind">
-    <div class="kind-head"><h2>Background model</h2><span class="rec" id="recBg"></span></div>
+    <div class="kind-head"><h2>Background model</h2></div>
     <p class="why">Does quiet work you don't see: chat titles, summaries, tidying memory. Cheap and quick beats clever here. One at a time.</p>
     <div class="list">
-      <div class="cols"><span>Use</span><span>Model</span><span>Brain</span><span>Cost</span><span></span><span class="act">Status</span></div>
+      <div class="cols"><span>Use</span><span>Model</span><span class="h-q">Quality</span><span class="h-s">Speed</span><span class="h-c">Cost</span><span></span><span class="act">Status</span></div>
       <div id="bgRows"></div>
     </div>
   </section>
@@ -79,27 +79,27 @@
   };
   // brain / cost are 1..5 like the chat popup (fewer $ = cheaper). Cloud values from Luna's model ranks.
   var CHAT = [
-    { id: "sonnet", name: "Claude Sonnet 5.5", where: "Cloud · Anthropic", brain: 4.7, cost: 2.6, tested: true, cloudRec: true },
-    { id: "opus", name: "Claude Opus 5.5", where: "Cloud · Anthropic", brain: 5.0, cost: 4.4, tested: true },
-    { id: "gpt55", name: "GPT-5.5", where: "Cloud · OpenAI", brain: 4.8, cost: 3.8 },
-    { id: "gemflash", name: "Gemini 3.5 Flash", where: "Cloud · Google", brain: 3.8, cost: 1.0 },
-    { id: "qwenmax", name: "Qwen 3.8 Max", where: "Cloud · Qwen", brain: 4.6, cost: 1.4 },
-    { id: "inkling", name: "Inkling 2 Mini", local: true, size: 20.2, need: 42, brain: 3.8, tested: true },
-    { id: "qwen27", name: "Qwen 3.8 27B", local: true, size: 18, need: 26, brain: 3.6 },
-    { id: "gemma26", name: "Gemma 4 26B", local: true, size: 19, need: 27, brain: 3.4 },
-    { id: "qwen9", name: "Qwen 3.5 9B", local: true, size: 7.6, need: 15.6, brain: 2.8 },
-    { id: "gemmae4", name: "Gemma 4 E4B", local: true, size: 9.5, need: 17.5, brain: 2.4 },
-    { id: "gptoss", name: "gpt-oss 120B", local: true, size: 65, need: 73, brain: 4.2 },
+    { id: "sonnet", name: "Claude Sonnet 5.5", where: "Cloud · Anthropic", speed: 3.2, brain: 4.7, cost: 2.6, tested: true, cloudRec: true },
+    { id: "opus", name: "Claude Opus 5.5", where: "Cloud · Anthropic", speed: 1.8, brain: 5.0, cost: 4.4, tested: true },
+    { id: "gpt55", name: "GPT-5.5", where: "Cloud · OpenAI", speed: 4.6, brain: 4.8, cost: 3.8 },
+    { id: "gemflash", name: "Gemini 3.5 Flash", where: "Cloud · Google", speed: 4.8, brain: 3.8, cost: 1.0 },
+    { id: "qwenmax", name: "Qwen 3.8 Max", where: "Cloud · Qwen", speed: 3.4, brain: 4.6, cost: 1.4 },
+    { id: "inkling", name: "Inkling 2 Mini", local: true, size: 20.2, need: 42, speed: 3.0, brain: 3.8, tested: true },
+    { id: "qwen27", name: "Qwen 3.8 27B", local: true, size: 18, need: 26, speed: 2.6, brain: 3.6 },
+    { id: "gemma26", name: "Gemma 4 26B", local: true, size: 19, need: 27, speed: 3.2, brain: 3.4 },
+    { id: "qwen9", name: "Qwen 3.5 9B", local: true, size: 7.6, need: 15.6, speed: 4.2, brain: 2.8 },
+    { id: "gemmae4", name: "Gemma 4 E4B", local: true, size: 9.5, need: 17.5, speed: 4.6, brain: 2.4 },
+    { id: "gptoss", name: "gpt-oss 120B", local: true, size: 65, need: 73, speed: 2.0, brain: 4.2 },
   ];
   var MEM = [
-    { id: "bge", name: "BGE-M3", local: true, size: 1.2, need: 3, brain: 4.2, tested: true },
-    { id: "nomic", name: "Nomic Embed Text", local: true, size: 0.3, need: 2, brain: 3.2 },
-    { id: "oaiemb", name: "OpenAI text-embedding-3-large", where: "Cloud · OpenAI", brain: 4.4, cost: 1.2 },
+    { id: "bge", name: "BGE-M3", local: true, size: 1.2, need: 3, speed: 4.6, brain: 4.2, tested: true },
+    { id: "nomic", name: "Nomic Embed Text", local: true, size: 0.3, need: 2, speed: 4.8, brain: 3.2 },
+    { id: "oaiemb", name: "OpenAI text-embedding-3-large", where: "Cloud · OpenAI", speed: 4.4, brain: 4.4, cost: 1.2 },
   ];
   var BG = [
-    { id: "bg-flash", name: "Gemini 3.5 Flash", where: "Cloud · Google", brain: 3.8, cost: 1.0, same: "gemflash" },
-    { id: "bg-qwen9", name: "Qwen 3.5 9B", local: true, size: 7.6, need: 15.6, brain: 2.8, same: "qwen9" },
-    { id: "bg-sonnet", name: "Claude Sonnet 5.5", where: "Cloud · Anthropic", brain: 4.7, cost: 2.6, tested: true, same: "sonnet" },
+    { id: "bg-flash", name: "Gemini 3.5 Flash", where: "Cloud · Google", speed: 4.8, brain: 3.8, cost: 1.0, same: "gemflash" },
+    { id: "bg-qwen9", name: "Qwen 3.5 9B", local: true, size: 7.6, need: 15.6, speed: 4.2, brain: 2.8, same: "qwen9" },
+    { id: "bg-sonnet", name: "Claude Sonnet 5.5", where: "Cloud · Anthropic", speed: 3.2, brain: 4.7, cost: 2.6, tested: true, same: "sonnet" },
   ];
 
   var state = {
@@ -145,17 +145,21 @@
   }
 
   function bgRecId() { return state.ready.qwen9 && fit(BG[1]) !== "big" ? "bg-qwen9" : "bg-flash"; }
-  var BRAIN = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px;color:#a9a8ba"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M12 5v13"/></svg>';
-  function brain(v) {
-    var n = Math.round(v), s = "";
-    for (var i = 1; i <= 5; i++) s += '<span class="' + (i <= n ? "on" : "dim") + '">●</span>';
-    return '<span class="pips" title="Brain ' + v + ' of 5">' + BRAIN + s + "</span>";
-  }
-  function cost(m) {
-    if (m.local) return '<span class="free">Free</span>';
-    var n = Math.max(1, Math.round(m.cost)), s = "";
-    for (var i = 1; i <= 5; i++) s += '<span class="' + (i <= n ? "on" : "dim") + '">$</span>';
-    return '<span class="pips cost" title="Price level, fewer $ = cheaper">' + s + "</span>";
+  // The chat model menu's meters (ModelPickerMenu RankMeter): lucide Brain / Zap / DollarSign, 5 each, unfilled ones dark.
+  var ICON = {
+    quality: '<path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/>',
+    speed: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+    cost: '<line x1="12" x2="12" y1="2" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+  };
+  var LABEL = { quality: "Quality", speed: "Speed", cost: "Cost" };
+  function pips(score) { return Math.max(1, Math.min(5, Math.round(score))); }
+  function meter(dim, score, free) {
+    var n = free ? 0 : pips(score), s = "";
+    for (var i = 0; i < 5; i++) {
+      s += '<svg class="ic ' + (i < n ? "on-" + dim : "off") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (i < n ? 2.25 : 1.75) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[dim] + "</svg>";
+    }
+    var title = free ? "Cost: free, runs on this Mac" : LABEL[dim] + ": " + score.toFixed(1) + " / 5";
+    return '<span class="meter" title="' + title + '">' + s + "</span>";
   }
   function tags(m, section) {
     var t = "";
@@ -223,7 +227,7 @@
       html += '<div class="row' + (ok ? "" : " off") + (state.open === m.id ? " open" : "") + '" data-row="' + m.id + '" data-section="' + section + '" title="' + rowHint(m, ok) + '">' +
         pick +
         '<span class="name">' + m.name + '<span class="where">' + where + "</span></span>" +
-        brain(m.brain) + cost(m) + tags(m, section) +
+        meter("quality", m.brain) + meter("speed", m.speed) + meter("cost", m.cost || 0, m.local) + tags(m, section) +
         '<span class="act">' + action(m) + "</span>" +
         (m.local ? localPanel(m) : (!state.gw ? setup(m) : "")) +
         "</div>";
@@ -237,11 +241,6 @@
     document.getElementById("macRam").textContent = mac.ram + " GB memory, Apple silicon";
     document.getElementById("gwText").textContent = state.gw ? "Gateway connected" : "Gateway not connected";
     document.getElementById("gwSub").textContent = state.gw ? "Add any cloud model in one click, paid from Luna credits" : "Cloud models need a key or the gateway";
-    var rl = recLocal();
-    document.getElementById("recChat").textContent = "Recommended: Claude Sonnet 5.5 in the cloud, " + (rl ? rl.name + " on this Mac" : "no local model fits");
-    document.getElementById("recMem").textContent = "Recommended: BGE-M3, on this Mac";
-    var bgRec = bgRecId() === "bg-qwen9" ? "Qwen 3.5 9B on this Mac, free" : "Gemini 3.5 Flash, about the cheapest";
-    document.getElementById("recBg").textContent = "Recommended: " + bgRec;
     rows(CHAT, "chat", document.getElementById("chatRows"));
     rows(MEM, "mem", document.getElementById("memRows"));
     rows(BG, "bg", document.getElementById("bgRows"));

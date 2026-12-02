@@ -100,7 +100,7 @@ section.kind { margin-bottom: 26px; }
 .list { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .cols, .row {
   display: grid;
-  grid-template-columns: 34px minmax(170px, 1.6fr) 92px 86px minmax(150px, 1.4fr) 150px;
+  grid-template-columns: 34px minmax(160px, 1.5fr) 84px 84px 84px minmax(140px, 1.2fr) 140px;
   align-items: center;
   gap: 10px;
   padding: 0 14px;
@@ -181,5 +181,16 @@ section.kind { margin-bottom: 26px; }
   main { padding: 20px 16px 60px; }
   .cols { display: none; }
   .row { grid-template-columns: 30px 1fr auto; padding: 10px 12px; }
-  .row .pips, .row .cost, .row .tags { grid-column: 2 / -1; }
+  .row .meter, .row .tags { grid-column: 2 / -1; justify-content: flex-start; }
 }
+
+/* rating meters, same as the chat model menu */
+.meter { display: inline-flex; gap: 2px; align-items: center; justify-content: center; }
+.ic { width: 13px; height: 13px; flex: none; }
+.ic.off { color: #000; }
+.ic.on-quality { color: #a78bfa; }
+.ic.on-speed { color: #fbbf24; }
+.ic.on-cost { color: #34d399; }
+.cols .h-q { color: #c4b5fd; text-align: center; }
+.cols .h-s { color: #fbbf24; text-align: center; }
+.cols .h-c { color: #6ee7b7; text-align: center; }
