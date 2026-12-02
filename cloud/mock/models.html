@@ -93,7 +93,7 @@
   ];
   var MEM = [
     { id: "bge", name: "BGE-M3", local: true, size: 1.2, need: 3, speed: 4.6, brain: 4.2, tested: true },
-    { id: "nomic", name: "Nomic Embed Text", local: true, size: 0.3, need: 2, speed: 4.8, brain: 3.2 },
+    { id: "nomic", name: "Nomic Embed Text", local: true, size: 0.274, need: 2, speed: 4.8, brain: 3.2 },
     { id: "oaiemb", name: "OpenAI text-embedding-3-large", where: "Cloud · OpenAI", speed: 4.4, brain: 4.4, cost: 1.2 },
   ];
   var BG = [
@@ -172,13 +172,14 @@
     }
     return '<span class="tags">' + t + "</span>";
   }
+  function size(gb) { return gb < 1 ? Math.round(gb * 1000) + " MB" : gb + " GB"; }
   function action(m) {
     var id = readyId(m);
     if (m.local) {
-      if (state.ready[id]) return '<span class="state">Installed</span>';
+      if (state.ready[id]) return '<span class="state">Installed · ' + size(m.size) + '</span>';
       if (state.busy[id] != null) return '<span class="state muted">Downloading ' + state.busy[id] + '%</span><div class="progress"><i style="width:' + state.busy[id] + '%"></i></div>';
       var big = fit(m) === "big";
-      return '<button class="btn' + (isRec(m, "chat") || isRec(m, "mem") ? " primary" : "") + '" data-install="' + id + '"' + (big ? " disabled" : "") + ">Install · " + m.size + " GB</button>";
+      return '<button class="btn' + (isRec(m, "chat") || isRec(m, "mem") ? " primary" : "") + '" data-install="' + id + '"' + (big ? " disabled" : "") + ">Install · " + size(m.size) + "</button>";
     }
     if (state.keyed[id]) return '<span class="state">Your key</span>';
     if (state.gw) return state.added[id] ? '<span class="state">On your gateway</span>' : '<button class="btn" data-add="' + id + '">Add on gateway</button>';
@@ -206,10 +207,10 @@
     var fitText = f === "fits" ? "Fits this Mac comfortably." : f === "tight" ? "Fits, but leaves little room for other apps." : "Needs more memory than this Mac has.";
     return '<div class="setup"><div class="opts"><div class="opt">' +
       "<h4>" + m.name + " on this Mac</h4>" +
-      "<p>Download " + m.size + " GB. Needs about " + m.need + " GB of memory while it runs; this Mac has " + ram + " GB. " + fitText + "</p>" +
+      "<p>Download " + size(m.size) + ". Needs about " + m.need + " GB of memory while it runs; this Mac has " + ram + " GB. " + fitText + "</p>" +
       (m.tested ? "<p>Tested with Luna in the full test suite.</p>" : "<p>Not tested with Luna yet.</p>") +
-      (state.ready[id] ? '<span class="state">Installed</span>' :
-        '<button class="btn primary" data-install="' + id + '"' + (f === "big" ? " disabled" : "") + ">Install · " + m.size + " GB</button>") +
+      (state.ready[id] ? '<span class="state">Installed · ' + size(m.size) + '</span>' :
+        '<button class="btn primary" data-install="' + id + '"' + (f === "big" ? " disabled" : "") + ">Install · " + size(m.size) + "</button>") +
       "</div></div></div>";
   }
   function rows(list, section, el) {
@@ -223,7 +224,7 @@
         var cur = section === "mem" ? state.mem : state.bg;
         pick = '<input type="radio" name="' + section + '" data-' + section + '="' + m.id + '"' + (cur === m.id && ok ? " checked" : "") + (ok ? "" : " disabled") + ">";
       }
-      var where = m.local ? "On this Mac · " + m.size + " GB" : m.where;
+      var where = m.local ? "On this Mac" : m.where;
       html += '<div class="row' + (ok ? "" : " off") + (state.open === m.id ? " open" : "") + '" data-row="' + m.id + '" data-section="' + section + '" title="' + rowHint(m, ok) + '">' +
         pick +
         '<span class="name">' + m.name + '<span class="where">' + where + "</span></span>" +
