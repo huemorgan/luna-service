@@ -20,6 +20,7 @@ def mac_dir(tmp_path, monkeypatch):
     (tmp_path / "latest.json").write_text(json.dumps({
         "version": "0.00.099", "build": "20990101.0001", "file": NAME,
         "size": len(DMG), "sha256": hashlib.sha256(DMG).hexdigest(),
+        "published_at": "2099-01-01T00:01:00Z",
     }))
     monkeypatch.setattr(d, "MAC_DIR", tmp_path)
     return tmp_path
@@ -42,7 +43,7 @@ def test_unsafe_names(name):
 
 @pytest.mark.asyncio
 async def test_signed_out_goes_to_sign_in(anon_client, mac_dir):
-    for path in ("/download/mac", f"/download/mac/{NAME}"):
+    for path in ("/download/mac", f"/download/mac/{NAME}", f"/download/mac/{NAME}.sha256"):
         r = await anon_client.get(path, follow_redirects=False)
         assert r.status_code == 302 and r.headers["location"] == "/auth/login", path
     r = await anon_client.get("/api/downloads/mac")
@@ -87,6 +88,24 @@ async def test_a_latest_json_naming_no_dmg_in_the_folder_is_404(regular_client, 
         (mac_dir / "latest.json").write_text(json.dumps(info))
         assert (await regular_client.get("/download/mac")).status_code == 404
         assert (await regular_client.get("/api/downloads/mac")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_the_public_version_file_for_the_mac_app(anon_client, regular_client, mac_dir):
+    for client in (anon_client, regular_client):
+        r = await client.get("/download/mac/latest.json", follow_redirects=False)
+        assert r.status_code == 200
+        assert r.json() == {"version": "0.00.099", "build": "20990101.0001",
+                            "published_at": "2099-01-01T00:01:00Z"}
+        assert "public" in r.headers["cache-control"]
+        assert NAME not in r.text and hashlib.sha256(DMG).hexdigest() not in r.text
+
+
+@pytest.mark.asyncio
+async def test_the_public_version_file_is_404_without_a_dmg(anon_client, mac_dir):
+    (mac_dir / "latest.json").write_text(json.dumps({"version": "0.00.100", "file": "gone.dmg"}))
+    r = await anon_client.get("/download/mac/latest.json", follow_redirects=False)
+    assert r.status_code == 404
 
 
 def test_the_shipped_latest_json_names_a_dmg_that_matches_its_sha256():

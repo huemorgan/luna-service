@@ -21,6 +21,15 @@ push to `main` and the deploy it starts.
   (<version>)" with the build and size, above "My Agents", when `/api/downloads/mac` answers.
   The marketing pages show nothing.
 
+## Public version file (2026-12-02)
+
+The Mac app (luna-mac plan 022) shows "Luna Local <version> is available" when a newer build is
+out. It reads `GET /download/mac/latest.json`, which is **public** and answers only
+`{"version", "build", "published_at"}` from `latest.json`, with `cache-control: public,
+max-age=300`; 404 when `latest.json` names no DMG in the folder. It names no file, size or
+checksum, and the DMG and every other file stay behind sign-in. The route is declared before
+`/download/mac/{name}` so it wins over the signed-in file route.
+
 ## Trade-offs, known
 
 - The repository `huemorgan/luna-service` is public, so the DMG can also be fetched from GitHub by
@@ -36,4 +45,5 @@ build, size, sha256), remove the old DMG if it is no longer wanted, commit, push
 ## Tests
 
 `cloud/tests/test_084_mac_downloads.py`: signed-out redirects and 401, signed-in DMG and info,
-file-name checks, a `latest.json` naming no DMG, and the shipped files' sha256.
+file-name checks, a `latest.json` naming no DMG, the shipped files' sha256, and the public
+version file (signed out and in, only three keys, 404 without a DMG).

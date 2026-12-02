@@ -7,6 +7,8 @@ The DMGs are in this repository, in ``cloud/downloads/mac/``, beside
 - ``GET /api/downloads/mac``: the newest build (version, build, size, sha256,
   url) for the dashboard; 401 when signed out.
 - ``GET /download/mac``: the newest DMG; signed out, a 302 to sign-in.
+- ``GET /download/mac/latest.json``: public, for the Mac app's update notice
+  (plan 084 section "Public version file"): only version, build and published_at.
 - ``GET /download/mac/<file>``: one file of that folder, by a plain file name.
 """
 
@@ -17,7 +19,7 @@ import re
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from cloud.auth.deps import require_user
 
@@ -91,6 +93,21 @@ async def mac_download_latest(request: Request):
     if info is None:
         raise HTTPException(status_code=404, detail="No Mac download yet")
     return _file(info["file"])
+
+
+@router.get("/download/mac/latest.json", include_in_schema=False)
+async def mac_download_latest_public():
+    """The newest build's version, for the Mac app's update notice. Public: it names no
+    file, size or checksum, and the DMG itself stays behind sign-in. Declared before
+    ``/download/mac/{name}`` so it wins over the signed-in file route."""
+    info = latest()
+    if info is None:
+        raise HTTPException(status_code=404, detail="No Mac download yet")
+    return JSONResponse(
+        {"version": info.get("version"), "build": info.get("build"),
+         "published_at": info.get("published_at")},
+        headers={"cache-control": "public, max-age=300"},
+    )
 
 
 @router.get("/download/mac/{name}", include_in_schema=False)
