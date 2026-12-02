@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Models · Luna Local mocks</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body>
+<nav class="pane" data-page="models"></nav>
+<main>
+  <h1>Models</h1>
+  <p class="lead">Every model Luna uses, in one list per job. Tick a model to show it in the chat's model menu.</p>
+  <div class="mocknote">Mock. Clicks only change this page. Brain scores for local models are samples.</div>
+
+  <div class="demo">
+    <span class="label">Try it as</span>
+    <span class="seg" id="macSeg">
+      <button data-mac="studio" class="on">Mac Studio · 96 GB</button>
+      <button data-mac="mbp">MacBook Pro · 48 GB</button>
+      <button data-mac="air">MacBook Air · 16 GB</button>
+    </span>
+    <span class="label">Gateway</span>
+    <span class="seg" id="gwSeg">
+      <button data-gw="1">Connected</button>
+      <button data-gw="0" class="on">Not connected</button>
+    </span>
+  </div>
+
+  <div class="mac">
+    <span class="icon">🖥️</span>
+    <div><b id="macName">Mac Studio</b> <span class="soft" id="macRam">96 GB memory, Apple silicon</span><br>
+      <span class="soft">Recommendations below are picked for this Mac.</span></div>
+    <div class="gw"><span id="gwText">Gateway not connected</span><br><span class="soft" id="gwSub">Cloud models need a key or the gateway</span></div>
+  </div>
+
+  <section class="kind">
+    <div class="kind-head"><h2>Chat models</h2><span class="rec" id="recChat"></span></div>
+    <p class="why">Answer you in chat. You can tick as many as you like; they all show in the chat's model menu.</p>
+    <div class="list">
+      <div class="cols"><span>Menu</span><span>Model</span><span>Brain</span><span>Cost</span><span></span><span class="act">Status</span></div>
+      <div id="chatRows"></div>
+    </div>
+  </section>
+
+  <section class="kind">
+    <div class="kind-head"><h2>Memory model</h2><span class="rec" id="recMem"></span></div>
+    <p class="why">Turns what Luna remembers into something it can search. Luna uses one at a time.</p>
+    <div class="list">
+      <div class="cols"><span>Use</span><span>Model</span><span>Brain</span><span>Cost</span><span></span><span class="act">Status</span></div>
+      <div id="memRows"></div>
+    </div>
+  </section>
+
+  <section class="kind">
+    <div class="kind-head"><h2>Background model</h2><span class="rec" id="recBg"></span></div>
+    <p class="why">Does quiet work you don't see: chat titles, summaries, tidying memory. Cheap and quick beats clever here. One at a time.</p>
+    <div class="list">
+      <div class="cols"><span>Use</span><span>Model</span><span>Brain</span><span>Cost</span><span></span><span class="act">Status</span></div>
+      <div id="bgRows"></div>
+    </div>
+  </section>
+
+  <section class="kind">
+    <div class="kind-head"><h2>What the chat menu will show</h2></div>
+    <p class="why">The ticked chat models, as they'd appear when you click the model name in chat.</p>
+    <div class="menu" id="menu"></div>
+  </section>
+</main>
+
+<script src="pane.js"></script>
+<script>
+(function () {
+  var MACS = {
+    studio: { name: "Mac Studio", ram: 96 },
+    mbp: { name: "MacBook Pro", ram: 48 },
+    air: { name: "MacBook Air", ram: 16 },
+  };
+  // brain / cost are 1..5 like the chat popup (fewer $ = cheaper). Cloud values from Luna's model ranks.
+  var CHAT = [
+    { id: "sonnet", name: "Claude Sonnet 5.5", where: "Cloud · Anthropic", brain: 4.7, cost: 2.6, tested: true, cloudRec: true },
+    { id: "opus", name: "Claude Opus 5.5", where: "Cloud · Anthropic", brain: 5.0, cost: 4.4, tested: true },
+    { id: "gpt55", name: "GPT-5.5", where: "Cloud · OpenAI", brain: 4.8, cost: 3.8 },
+    { id: "gemflash", name: "Gemini 3.5 Flash", where: "Cloud · Google", brain: 3.8, cost: 1.0 },
+    { id: "qwenmax", name: "Qwen 3.8 Max", where: "Cloud · Qwen", brain: 4.6, cost: 1.4 },
+    { id: "inkling", name: "Inkling 2 Mini", local: true, size: 20.2, need: 42, brain: 3.8, tested: true },
+    { id: "qwen27", name: "Qwen 3.8 27B", local: true, size: 18, need: 26, brain: 3.6 },
+    { id: "gemma26", name: "Gemma 4 26B", local: true, size: 19, need: 27, brain: 3.4 },
+    { id: "qwen9", name: "Qwen 3.5 9B", local: true, size: 7.6, need: 15.6, brain: 2.8 },
+    { id: "gemmae4", name: "Gemma 4 E4B", local: true, size: 9.5, need: 17.5, brain: 2.4 },
+    { id: "gptoss", name: "gpt-oss 120B", local: true, size: 65, need: 73, brain: 4.2 },
+  ];
+  var MEM = [
+    { id: "bge", name: "BGE-M3", local: true, size: 1.2, need: 3, brain: 4.2, tested: true },
+    { id: "nomic", name: "Nomic Embed Text", local: true, size: 0.3, need: 2, brain: 3.2 },
+    { id: "oaiemb", name: "OpenAI text-embedding-3-large", where: "Cloud · OpenAI", brain: 4.4, cost: 1.2 },
+  ];
+  var BG = [
+    { id: "bg-flash", name: "Gemini 3.5 Flash", where: "Cloud · Google", brain: 3.8, cost: 1.0, same: "gemflash" },
+    { id: "bg-qwen9", name: "Qwen 3.5 9B", local: true, size: 7.6, need: 15.6, brain: 2.8, same: "qwen9" },
+    { id: "bg-sonnet", name: "Claude Sonnet 5.5", where: "Cloud · Anthropic", brain: 4.7, cost: 2.6, tested: true, same: "sonnet" },
+  ];
+
+  var state = {
+    mac: "studio",
+    gw: false,
+    ready: { inkling: true, bge: true },   // installed locally / connected in the cloud
+    keyed: {},                           // cloud models with the user's own key
+    added: {},                           // cloud models added on the gateway
+    shown: { inkling: true },              // ticked for the chat menu
+    mem: "bge",
+    bg: "bg-qwen9",
+    open: null,
+    busy: {},
+  };
+
+  function readyId(m) { return m.same || m.id; }
+  function isReady(m) {
+    var id = readyId(m);
+    if (m.local) return !!state.ready[id];
+    return (state.gw && !!state.added[id]) || !!state.keyed[id];
+  }
+  function fit(m) {
+    var ram = MACS[state.mac].ram;
+    if (m.need <= ram - 4) return "fits";
+    if (m.need <= ram) return "tight";
+    return "big";
+  }
+  function recLocal() {
+    // tested first, then the best brain that fits comfortably, then anything that fits at all
+    var locals = CHAT.filter(function (m) { return m.local; });
+    var t = locals.filter(function (m) { return m.tested && fit(m) === "fits"; });
+    if (t.length) return t[0];
+    var ok = locals.filter(function (m) { return fit(m) === "fits"; }).sort(function (a, b) { return b.brain - a.brain; });
+    if (ok.length) return ok[0];
+    ok = locals.filter(function (m) { return fit(m) === "tight"; }).sort(function (a, b) { return b.brain - a.brain; });
+    return ok[0];
+  }
+  function isRec(m, section) {
+    if (section === "chat") return m.cloudRec || m === recLocal();
+    if (section === "mem") return m.id === "bge";
+    if (section === "bg") return m.id === bgRecId();
+    return false;
+  }
+
+  function bgRecId() { return state.ready.qwen9 && fit(BG[1]) !== "big" ? "bg-qwen9" : "bg-flash"; }
+  var BRAIN = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px;color:#a9a8ba"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M12 5v13"/></svg>';
+  function brain(v) {
+    var n = Math.round(v), s = "";
+    for (var i = 1; i <= 5; i++) s += '<span class="' + (i <= n ? "on" : "dim") + '">●</span>';
+    return '<span class="pips" title="Brain ' + v + ' of 5">' + BRAIN + s + "</span>";
+  }
+  function cost(m) {
+    if (m.local) return '<span class="free">Free</span>';
+    var n = Math.max(1, Math.round(m.cost)), s = "";
+    for (var i = 1; i <= 5; i++) s += '<span class="' + (i <= n ? "on" : "dim") + '">$</span>';
+    return '<span class="pips cost" title="Price level, fewer $ = cheaper">' + s + "</span>";
+  }
+  function tags(m, section) {
+    var t = "";
+    if (isRec(m, section)) t += '<span class="tag rec">Recommended</span>';
+    if (m.tested) t += '<span class="tag tested">Tested with Luna</span>';
+    if (m.local) {
+      var f = fit(m);
+      if (f === "tight") t += '<span class="tag tight">Tight fit</span>';
+      if (f === "big") t += '<span class="tag big">Too big for this Mac</span>';
+    }
+    return '<span class="tags">' + t + "</span>";
+  }
+  function action(m) {
+    var id = readyId(m);
+    if (m.local) {
+      if (state.ready[id]) return '<span class="state">Installed</span>';
+      if (state.busy[id] != null) return '<span class="state muted">Downloading ' + state.busy[id] + '%</span><div class="progress"><i style="width:' + state.busy[id] + '%"></i></div>';
+      var big = fit(m) === "big";
+      return '<button class="btn' + (isRec(m, "chat") || isRec(m, "mem") ? " primary" : "") + '" data-install="' + id + '"' + (big ? " disabled" : "") + ">Install · " + m.size + " GB</button>";
+    }
+    if (state.keyed[id]) return '<span class="state">Your key</span>';
+    if (state.gw) return state.added[id] ? '<span class="state">On your gateway</span>' : '<button class="btn" data-add="' + id + '">Add on gateway</button>';
+    return '<button class="btn" data-setup="' + m.id + '">Set up</button>';
+  }
+  function setup(m) {
+    var id = readyId(m);
+    var who = m.where.replace("Cloud · ", "");
+    return '<div class="setup"><div class="opts">' +
+      '<div class="opt"><h4>Use your own ' + who + ' key</h4><p>Billed by ' + who + ' to you. The key stays on this Mac.</p>' +
+      '<input type="password" placeholder="Paste your ' + who + ' API key" data-keyfor="' + id + '">' +
+      '<button class="btn primary" data-savekey="' + id + '">Save key</button></div>' +
+      '<div class="opt"><h4>Or connect the Luna gateway</h4><p>One sign-in gives you every cloud model here, paid from your Luna credits.</p>' +
+      '<button class="btn" data-connect="1">Connect gateway</button></div>' +
+      "</div></div>";
+  }
+
+  function rows(list, section, el) {
+    var html = "";
+    list.forEach(function (m) {
+      var ok = isReady(m);
+      var pick;
+      if (section === "chat") {
+        pick = '<input type="checkbox" data-show="' + m.id + '"' + (state.shown[m.id] && ok ? " checked" : "") + (ok ? "" : " disabled") + ' title="' + (ok ? "Show in the chat menu" : "Install or set up first") + '">';
+      } else {
+        var cur = section === "mem" ? state.mem : state.bg;
+        pick = '<input type="radio" name="' + section + '" data-' + section + '="' + m.id + '"' + (cur === m.id && ok ? " checked" : "") + (ok ? "" : " disabled") + ">";
+      }
+      var where = m.local ? "On this Mac · " + m.size + " GB" : m.where;
+      html += '<div class="row' + (ok ? "" : " off") + (state.open === m.id ? " open" : "") + '">' +
+        pick +
+        '<span class="name">' + m.name + '<span class="where">' + where + "</span></span>" +
+        brain(m.brain) + cost(m) + tags(m, section) +
+        '<span class="act">' + action(m) + "</span>" +
+        (!m.local && !state.gw ? setup(m) : "") +
+        "</div>";
+    });
+    el.innerHTML = html;
+  }
+
+  function render() {
+    var mac = MACS[state.mac];
+    document.getElementById("macName").textContent = mac.name;
+    document.getElementById("macRam").textContent = mac.ram + " GB memory, Apple silicon";
+    document.getElementById("gwText").textContent = state.gw ? "Gateway connected" : "Gateway not connected";
+    document.getElementById("gwSub").textContent = state.gw ? "Add any cloud model in one click, paid from Luna credits" : "Cloud models need a key or the gateway";
+    var rl = recLocal();
+    document.getElementById("recChat").textContent = "Recommended: Claude Sonnet 5.5 in the cloud, " + (rl ? rl.name + " on this Mac" : "no local model fits");
+    document.getElementById("recMem").textContent = "Recommended: BGE-M3, on this Mac";
+    var bgRec = bgRecId() === "bg-qwen9" ? "Qwen 3.5 9B on this Mac, free" : "Gemini 3.5 Flash, about the cheapest";
+    document.getElementById("recBg").textContent = "Recommended: " + bgRec;
+    rows(CHAT, "chat", document.getElementById("chatRows"));
+    rows(MEM, "mem", document.getElementById("memRows"));
+    rows(BG, "bg", document.getElementById("bgRows"));
+
+    var shown = CHAT.filter(function (m) { return state.shown[m.id] && isReady(m); });
+    document.getElementById("menu").innerHTML = shown.length
+      ? shown.map(function (m) { return '<div class="mi"><span>' + m.name + "</span><span>" + (m.local ? "This Mac" : "Cloud") + "</span></div>"; }).join("")
+      : '<div class="empty">Nothing ticked yet. Tick a chat model above.</div>';
+  }
+
+  function install(id) {
+    state.busy[id] = 0;
+    var t = setInterval(function () {
+      state.busy[id] = Math.min(100, state.busy[id] + 9);
+      if (state.busy[id] >= 100) {
+        clearInterval(t);
+        delete state.busy[id];
+        state.ready[id] = true;
+        if (CHAT.some(function (m) { return m.id === id; })) state.shown[id] = true;
+      }
+      render();
+    }, 220);
+    render();
+  }
+
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("button, input");
+    if (!b) return;
+    var d = b.dataset;
+    if (d.mac) { state.mac = d.mac; segOn("macSeg", b); }
+    else if (d.gw) { state.gw = d.gw === "1"; state.open = null; segOn("gwSeg", b); }
+    else if (d.install) install(d.install);
+    else if (d.add) { state.added[d.add] = true; if (CHAT.some(function (m) { return m.id === d.add; })) state.shown[d.add] = true; }
+    else if (d.setup) state.open = state.open === d.setup ? null : d.setup;
+    else if (d.connect) { state.gw = true; state.open = null; segOn("gwSeg", document.querySelector('[data-gw="1"]')); }
+    else if (d.savekey) {
+      var inp = document.querySelector('[data-keyfor="' + d.savekey + '"]');
+      if (!inp.value.trim()) { inp.focus(); inp.placeholder = "Paste a key first"; return; }
+      state.keyed[d.savekey] = true; state.shown[d.savekey] = true; state.open = null;
+    }
+    else if (d.show) state.shown[d.show] = b.checked;
+    else if (d.mem) state.mem = d.mem;
+    else if (d.bg) state.bg = d.bg;
+    else return;
+    render();
+  });
+  function segOn(segId, btn) {
+    document.querySelectorAll("#" + segId + " button").forEach(function (x) { x.classList.toggle("on", x === btn); });
+  }
+  render();
+})();
+</script>
+</body>
+</html>

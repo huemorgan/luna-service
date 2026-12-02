@@ -148,6 +148,7 @@ RESERVED_SLUGS = frozenset({
     "products", "product", "pricing", "security", "about", "oss", "open-source",
     "hosting", "marketplace", "marketplaces", "login", "signup", "sign-up",
     "docs", "blog", "legal", "terms", "privacy", "support", "contact", "status",
+    "mock",
 })
 
 

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Luna Local mocks</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body>
+<nav class="pane" data-page="index"></nav>
+<main>
+  <h1>Luna Local mocks</h1>
+  <p class="lead">Pages we're thinking about, drawn so you can click through them before anything is built. Nothing here changes Luna.</p>
+  <div class="cards" id="cards"></div>
+</main>
+<script src="pane.js"></script>
+<script>
+  var cards = document.getElementById("cards");
+  (window.LUNA_MOCKS || []).forEach(function (m) {
+    var a = document.createElement("a");
+    a.href = m.file;
+    a.innerHTML = "<b>" + m.title + "</b><span>" + m.sub + "</span>";
+    cards.appendChild(a);
+  });
+</script>
+</body>
+</html>
