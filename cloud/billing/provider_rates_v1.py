@@ -52,25 +52,24 @@ PROVIDER_RATES_V1: list[tuple[str, str, str, str, int, int, str]] = [
      "https://docs.anthropic.com/en/docs/about-claude/pricing"),
     ("anthropic", "claude-haiku-4-5-20251001", "cache_creation_input_tokens", "token", 5, 4,
      "https://docs.anthropic.com/en/docs/about-claude/pricing"),
-    # Claude 5.5 (Luna Local). TODO(pricing): Opus 5.5 / Sonnet 5.5 list
-    # prices were not in the repo when added — these copy Opus 4.6 / Sonnet
-    # 4.5 (input, output, cache read 0.1x, 5m cache write 1.25x) until
-    # checked against the pricing page below.
-    ("anthropic", "claude-opus-5-5", "input_tokens", "token", 5, 1,
+    # Claude 5.5 (Luna Local): list prices per Mtok. Opus 5.5 $4 in / $20 out,
+    # cache read $0.20, 5m cache write 1.25x input; Sonnet 5.5 $2 / $10,
+    # cache read $0.10, 5m cache write 1.25x input.
+    ("anthropic", "claude-opus-5-5", "input_tokens", "token", 4, 1,
      "https://docs.anthropic.com/en/docs/about-claude/pricing"),
-    ("anthropic", "claude-opus-5-5", "output_tokens", "token", 25, 1,
+    ("anthropic", "claude-opus-5-5", "output_tokens", "token", 20, 1,
      "https://docs.anthropic.com/en/docs/about-claude/pricing"),
-    ("anthropic", "claude-opus-5-5", "cache_read_input_tokens", "token", 1, 2,
+    ("anthropic", "claude-opus-5-5", "cache_read_input_tokens", "token", 1, 5,
      "https://docs.anthropic.com/en/docs/about-claude/pricing"),
-    ("anthropic", "claude-opus-5-5", "cache_creation_input_tokens", "token", 25, 4,
+    ("anthropic", "claude-opus-5-5", "cache_creation_input_tokens", "token", 5, 1,
      "https://docs.anthropic.com/en/docs/about-claude/pricing"),
-    ("anthropic", "claude-sonnet-5-5", "input_tokens", "token", 3, 1,
+    ("anthropic", "claude-sonnet-5-5", "input_tokens", "token", 2, 1,
      "https://docs.anthropic.com/en/docs/about-claude/pricing"),
-    ("anthropic", "claude-sonnet-5-5", "output_tokens", "token", 15, 1,
+    ("anthropic", "claude-sonnet-5-5", "output_tokens", "token", 10, 1,
      "https://docs.anthropic.com/en/docs/about-claude/pricing"),
-    ("anthropic", "claude-sonnet-5-5", "cache_read_input_tokens", "token", 3, 10,
+    ("anthropic", "claude-sonnet-5-5", "cache_read_input_tokens", "token", 1, 10,
      "https://docs.anthropic.com/en/docs/about-claude/pricing"),
-    ("anthropic", "claude-sonnet-5-5", "cache_creation_input_tokens", "token", 15, 4,
+    ("anthropic", "claude-sonnet-5-5", "cache_creation_input_tokens", "token", 5, 2,
      "https://docs.anthropic.com/en/docs/about-claude/pricing"),
     # OpenAI — https://platform.openai.com/docs/pricing
     ("openai", "gpt-4o", "input_tokens", "token", 5, 2,           # $2.50/Mtok

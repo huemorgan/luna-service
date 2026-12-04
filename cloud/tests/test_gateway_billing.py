@@ -1495,12 +1495,12 @@ async def test_rate_lookup_dated_undated_fallback_anthropic_only():
 
 
 @pytest.mark.parametrize("model,upstream_model,vendor,credits", [
-    # vendor 1000*5 + 500*25 = 17,500 + agent/top 20,000 → 4 credits
-    ("claude-opus-5-5", "claude-opus-5-5", 17_500, 4),
-    # vendor 1000*3 + 500*15 = 10,500 + agent/mid 10,000 → 3 credits
-    ("claude-sonnet-5-5", "claude-sonnet-5-5", 10_500, 3),
+    # vendor 1000*4 + 500*20 = 14,000 + agent/top 20,000 → 4 credits
+    ("claude-opus-5-5", "claude-opus-5-5", 14_000, 4),
+    # vendor 1000*2 + 500*10 = 7,000 + agent/mid 10,000 → 2 credits
+    ("claude-sonnet-5-5", "claude-sonnet-5-5", 7_000, 2),
     # dated request + dated upstream id → undated entry, tier and rates
-    ("claude-sonnet-5-5-20261101", "claude-sonnet-5-5-20261101", 10_500, 3),
+    ("claude-sonnet-5-5-20261101", "claude-sonnet-5-5-20261101", 7_000, 2),
 ])
 async def test_enforce_claude_5_5_rated_not_unpriced(
     anon_client, db_session, sample_agent, monkeypatch, model, upstream_model, vendor, credits,
