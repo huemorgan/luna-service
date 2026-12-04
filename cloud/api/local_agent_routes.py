@@ -547,6 +547,29 @@ async def _link_device(
     return agent, created, raw
 
 
+async def _answer(db, *, agent, created, info, config, raw, account, user, policy, now) -> dict:
+    """The answer of a link: the device token once, and what a local Luna needs."""
+    return {
+        "created": created,
+        "agent": agent_object(agent),
+        "account": account_object(account, user),
+        "credential": credential_object(info, policy, raw=raw),
+        "config": config,
+        "credits": await credits_object(db, agent, policy, now),
+        "billing": await billing_object(db, account.id, policy),
+        "urls": urls_object(),
+    }
+
+
+async def link_answer(db, *, agent, created, raw, account, user, policy, now) -> dict:
+    """The answer of ``/link`` for a token minted elsewhere in this
+    transaction (the code link of luna-mac plan 028)."""
+    info = await gateway_tokens.inspect_token(db, raw)
+    config = await local_agents.build_local_bundle(db, agent, policy)
+    return await _answer(db, agent=agent, created=created, info=info, config=config, raw=raw,
+                         account=account, user=user, policy=policy, now=now)
+
+
 @link_router.post("/link")
 async def link_local_agent(body: LinkRequest, response: Response):
     """End of a Mac sign-in: trade the hand-off code and its PKCE verifier
@@ -590,16 +613,8 @@ async def link_local_agent(body: LinkRequest, response: Response):
             await db.rollback()
             raise
 
-        result = {
-            "created": created,
-            "agent": agent_object(agent),
-            "account": account_object(account, user),
-            "credential": credential_object(info, policy, raw=raw),
-            "config": config,
-            "credits": await credits_object(db, agent, policy, now),
-            "billing": await billing_object(db, account.id, policy),
-            "urls": urls_object(),
-        }
+        result = await _answer(db, agent=agent, created=created, info=info, config=config, raw=raw,
+                               account=account, user=user, policy=policy, now=now)
         agent_id, token_id = agent.id, info.token_id
 
     local_agents.drop_agent_caches(agent_id)

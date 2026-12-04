@@ -113,6 +113,13 @@ def load_mac_handoff(code: str) -> dict | None:
 TOS_VERSION = "2026-07-16"
 
 
+def _safe_next(raw) -> str | None:
+    """The approval page of a Mac code link (luna-mac plan 028), else None."""
+    from cloud.api.device_link_routes import safe_next
+
+    return safe_next(raw)
+
+
 def _get_identity_provider(settings: Settings):
     if settings.identity_provider == "google":
         return GoogleIdentityProvider(settings.google_client_id, settings.google_client_secret)
@@ -176,11 +183,17 @@ async def login(request: Request):
         return await _mac_login(request, settings, provider, challenge)
     if client == "ios" and not re.fullmatch(r"[A-Za-z0-9_-]{43}", challenge):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "iOS sign-in needs a PKCE S256 challenge.")
-    state = _signer("oauth-state").dumps({
+    st = {
         "n": secrets.token_urlsafe(16),
         "client": "ios" if client == "ios" else "web",
         "challenge": challenge if client == "ios" else "",
-    })
+    }
+    # luna-mac plan 028: web sign-in may come back to the Mac approval page,
+    # and to nothing else.
+    nxt = _safe_next(request.query_params.get("next")) if client != "ios" else None
+    if nxt:
+        st["next"] = nxt
+    state = _signer("oauth-state").dumps(st)
     url = await provider.get_authorization_url(settings.google_redirect_uri, state)
     return RedirectResponse(url, status_code=302)
 
@@ -317,7 +330,7 @@ async def google_callback(
         )
         return RedirectResponse(f"{settings.mobile_redirect_uri}?code={handoff}", status_code=302)
 
-    response = RedirectResponse("/dashboard", status_code=302)
+    response = RedirectResponse(_safe_next(st.get("next")) or "/dashboard", status_code=302)
     set_session(response, str(user.id), str(account.id))
     return response
 
