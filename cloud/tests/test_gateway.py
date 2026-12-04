@@ -984,3 +984,50 @@ async def test_admin_services_crud_and_key_write_only(admin_client, db_session):
 async def test_admin_gateway_requires_admin(regular_client):
     r = await regular_client.get("/api/admin/gateway/services")
     assert r.status_code in (401, 403)
+
+
+# ── Seeded Anthropic catalog: Claude 5.5 + dated/undated ids ─────────────────
+
+@pytest.mark.parametrize("model", [
+    "claude-opus-5-5", "claude-sonnet-5-5", "opus-5.5", "sonnet-5.5",
+    "claude-opus-4-6", "claude-sonnet-4-5-20250929", "claude-haiku-4-5-20251001",
+    "claude-sonnet-4-5", "claude-haiku-4-5",            # undated → dated entry
+    "claude-opus-5-5-20261101", "claude-opus-4-6-20260101",  # dated → undated entry
+])
+async def test_proxy_seeded_anthropic_models_pass(
+    anon_client, db_session, sample_agent, upstream, model,
+):
+    from cloud.gateway.model_registry import seed_models
+
+    await _add_service(db_session, slug="anthropic")
+    await _add_key(db_session, "anthropic", value="REAL-A1")
+    await seed_models(db_session)
+    token = await issue_token(db_session, sample_agent.id)
+    await db_session.commit()
+
+    r = await anon_client.post(
+        "/proxy/anthropic/v1/messages?beta=true",
+        headers={"x-api-key": token}, json={"model": model},
+    )
+    assert r.status_code == 200, r.text
+    assert upstream[0]["bare"] == "REAL-A1"
+
+
+@pytest.mark.parametrize("model", ["claude-3-opus-20240229", "claude-opus-4-5-20251101"])
+async def test_proxy_seeded_catalog_still_404s_other_anthropic_models(
+    anon_client, db_session, sample_agent, upstream, model,
+):
+    from cloud.gateway.model_registry import seed_models
+
+    await _add_service(db_session, slug="anthropic")
+    await _add_key(db_session, "anthropic", value="REAL-A1")
+    await seed_models(db_session)
+    token = await issue_token(db_session, sample_agent.id)
+    await db_session.commit()
+
+    r = await anon_client.post(
+        "/proxy/anthropic/v1/messages?beta=true",
+        headers={"x-api-key": token}, json={"model": model},
+    )
+    assert r.status_code == 404
+    assert upstream == []

@@ -198,3 +198,91 @@ async def test_catalog_has_id_alias_and_provider(db_session):
     assert catalog_has(catalog, "anthropic", "opus")          # alias resolves
     assert not catalog_has(catalog, "anthropic", "claude-3-opus-20240229")
     assert not catalog_has(catalog, "openai", "claude-opus-4-6")  # wrong provider
+
+
+# ── Claude 5.5 + dated/undated Anthropic ids ─────────────────────────────────
+
+async def test_system_catalog_has_claude_5_5_models(db_session):
+    await seed_models(db_session)
+    await db_session.commit()
+    catalog = await system_catalog(db_session)
+    opus = next(e for e in catalog if e["model"] == "claude-opus-5-5")
+    assert opus["provider"] == "anthropic"
+    assert opus["label"] == "Claude Opus 5.5"
+    assert opus["kinds"] == ["reasoning"]
+    assert "opus-5.5" in opus.get("aliases", [])
+    sonnet = next(e for e in catalog if e["model"] == "claude-sonnet-5-5")
+    assert sonnet["label"] == "Claude Sonnet 5.5"
+    assert sonnet["kinds"] == ["reasoning", "summarization"]
+    assert "sonnet-5.5" in sonnet.get("aliases", [])
+    # The bare aliases (defaults) stay on the 4.x entries.
+    for alias in ("opus", "claude-opus", "sonnet", "claude-sonnet"):
+        assert alias not in opus.get("aliases", []) + sonnet.get("aliases", [])
+    assert "opus" in next(e for e in catalog if e["model"] == "claude-opus-4-6")["aliases"]
+    assert "sonnet" in next(
+        e for e in catalog if e["model"] == "claude-sonnet-4-5-20250929")["aliases"]
+
+
+async def test_catalog_has_claude_5_5_and_old_models(db_session):
+    await seed_models(db_session)
+    await db_session.commit()
+    catalog = await system_catalog(db_session)
+    for model in ("claude-opus-5-5", "claude-sonnet-5-5", "opus-5.5", "sonnet-5.5",
+                  "claude-opus-4-6", "claude-sonnet-4-5-20250929",
+                  "claude-haiku-4-5-20251001", "opus", "sonnet", "haiku"):
+        assert catalog_has(catalog, "anthropic", model), model
+    assert not catalog_has(catalog, "openai", "claude-opus-5-5")
+
+
+# Every seeded Anthropic entry, as (id, undated form, a dated form).
+_ANTHROPIC_FORMS = [
+    ("claude-opus-4-6", "claude-opus-4-6", "claude-opus-4-6-20260101"),
+    ("claude-sonnet-4-5-20250929", "claude-sonnet-4-5", "claude-sonnet-4-5-20250929"),
+    ("claude-haiku-4-5-20251001", "claude-haiku-4-5", "claude-haiku-4-5-20251001"),
+    ("claude-opus-5-5", "claude-opus-5-5", "claude-opus-5-5-20261101"),
+    ("claude-sonnet-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5-20261101"),
+]
+
+
+async def test_seed_anthropic_forms_cover_every_entry():
+    seeded = {s["model"] for s in SEED_MODELS if s["provider"] == "anthropic"}
+    assert seeded == {f[0] for f in _ANTHROPIC_FORMS}
+
+
+@pytest.mark.parametrize("entry_id,undated,dated", _ANTHROPIC_FORMS)
+async def test_catalog_entry_dated_and_undated_forms(db_session, entry_id, undated, dated):
+    from cloud.provisioning.model_catalog import catalog_entry
+
+    await seed_models(db_session)
+    await db_session.commit()
+    catalog = await system_catalog(db_session)
+    for form in (entry_id, undated, dated):
+        assert catalog_has(catalog, "anthropic", form), form
+        assert catalog_entry(catalog, "anthropic", form)["model"] == entry_id, form
+
+
+async def test_dated_resolution_opens_no_other_model(db_session):
+    await seed_models(db_session)
+    await db_session.commit()
+    catalog = await system_catalog(db_session)
+    for model in (
+        "claude-3-opus-20240229",           # other family, dated
+        "claude-3-5-sonnet-20241022",
+        "claude-opus-4-20250514",           # base claude-opus-4 is not an entry id
+        "claude-sonnet-4-20250514",
+        "claude-opus-4-5-20251101",         # neighbour version of a catalog model
+        "claude-opus-20250101",             # dated bare alias form
+        "claude-sonnet-4-5-2025092",        # 7 digits: not a date suffix
+        "claude-opus-5",
+    ):
+        assert not catalog_has(catalog, "anthropic", model), model
+    # Dated fallback is Anthropic-only.
+    assert not catalog_has(catalog, "openai", "gpt-4o-20240513")
+
+
+async def test_undated_model():
+    from cloud.provisioning.model_catalog import undated_model
+
+    assert undated_model("claude-sonnet-4-5-20250929") == "claude-sonnet-4-5"
+    assert undated_model("claude-opus-5-5") == "claude-opus-5-5"
+    assert undated_model("gpt-4o-2024-08-06") == "gpt-4o-2024-08-06"

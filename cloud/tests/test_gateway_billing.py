@@ -614,7 +614,7 @@ async def test_model_tier_explicit_lists_only():
 
 # ── Integration fixtures ─────────────────────────────────────────────────────
 
-def _anthropic_upstream(*, usage=True, rejected=frozenset()):
+def _anthropic_upstream(*, usage=True, rejected=frozenset(), model="claude-opus-4-6"):
     """MockTransport imitating the Anthropic messages endpoint."""
     calls: list[dict] = []
 
@@ -629,7 +629,7 @@ def _anthropic_upstream(*, usage=True, rejected=frozenset()):
             return httpx.Response(401, json={"error": "bad key"})
         if request.url.path.endswith("/v1/models"):
             return httpx.Response(200, json={"data": []})
-        payload = {"id": "msg_x", "model": "claude-opus-4-6",
+        payload = {"id": "msg_x", "model": model,
                    "content": [{"type": "text", "text": "TOPSECRET-COMPLETION"}]}
         if usage:
             payload["usage"] = {"input_tokens": 1000, "output_tokens": 500}
@@ -1435,3 +1435,93 @@ async def test_prepare_local_fails_closed_when_billing_is_unavailable(
     unseeded = await _prepare(db_session, agent_id, local_policy=_local_policy())
     assert unseeded.block == "billing_temporarily_unavailable"
     assert (await _prepare(db_session, agent_id)).block is None
+
+
+# ── Claude 5.5 coverage + dated/undated Anthropic ids ────────────────────────
+
+async def test_claude_5_5_tiers_and_rates_seeded():
+    from cloud.billing.provider_rates_v1 import PROVIDER_RATES_V1
+    from cloud.billing.seed import commercial_v1_config
+
+    config = commercial_v1_config()
+    assert rating.model_tier(config, "claude-opus-5-5") == "top"
+    assert rating.model_tier(config, "claude-sonnet-5-5") == "mid"
+    rates = {(p, s, d) for p, s, d, *_ in PROVIDER_RATES_V1}
+    for model in ("claude-opus-5-5", "claude-sonnet-5-5"):
+        for dim in ("input_tokens", "output_tokens",
+                    "cache_read_input_tokens", "cache_creation_input_tokens"):
+            assert ("anthropic", model, dim) in rates, (model, dim)
+
+
+async def test_every_enabled_seed_model_is_tier_covered():
+    from cloud.billing.seed import commercial_v1_config
+    from cloud.gateway.model_registry import SEED_MODELS
+
+    config = commercial_v1_config()
+    covered = set(config["top_tier_models"]) | set(config["mid_tier_models"])
+    missing = {s["model"] for s in SEED_MODELS if s.get("enabled", True)} - covered
+    assert not missing, sorted(missing)
+
+
+async def test_canonical_model_resolves_dated_and_undated_anthropic():
+    catalog = [
+        {"provider": "anthropic", "model": "claude-sonnet-4-5-20250929", "aliases": ["sonnet"]},
+        {"provider": "anthropic", "model": "claude-opus-5-5", "aliases": []},
+    ]
+    cm = enforcement.canonical_model
+    assert cm(catalog, "anthropic", "claude-sonnet-4-5") == "claude-sonnet-4-5-20250929"
+    assert cm(catalog, "anthropic", "sonnet") == "claude-sonnet-4-5-20250929"
+    assert cm(catalog, "anthropic", "claude-opus-5-5-20261101") == "claude-opus-5-5"
+    assert cm(catalog, "anthropic", "claude-3-opus-20240229") == "claude-3-opus-20240229"
+
+
+async def test_rate_lookup_dated_undated_fallback_anthropic_only():
+    rates = {
+        ("anthropic", "claude-opus-5-5", "input_tokens"): (5, 1),
+        ("anthropic", "claude-sonnet-4-5-20250929", "input_tokens"): (3, 1),
+        ("openai", "gpt-4o", "input_tokens"): (5, 2),
+    }
+
+    def cost(provider, model):
+        return rating.rate_call(rates, margin_micro=0, attempts=[AttemptFacts(
+            provider=provider, model=model, dimensions={"input_tokens": 10}, billable=True,
+        )])
+
+    assert cost("anthropic", "claude-opus-5-5-20261101").vendor_micro_usd == 50
+    assert cost("anthropic", "claude-sonnet-4-5").vendor_micro_usd == 30
+    r = cost("anthropic", "claude-opus-4-5-20251101")
+    assert r.vendor_micro_usd == 0 and r.unrated_dimensions
+    assert cost("openai", "gpt-4o-2024-08-06").unrated_dimensions
+
+
+@pytest.mark.parametrize("model,upstream_model,vendor,credits", [
+    # vendor 1000*5 + 500*25 = 17,500 + agent/top 20,000 → 4 credits
+    ("claude-opus-5-5", "claude-opus-5-5", 17_500, 4),
+    # vendor 1000*3 + 500*15 = 10,500 + agent/mid 10,000 → 3 credits
+    ("claude-sonnet-5-5", "claude-sonnet-5-5", 10_500, 3),
+    # dated request + dated upstream id → undated entry, tier and rates
+    ("claude-sonnet-5-5-20261101", "claude-sonnet-5-5-20261101", 10_500, 3),
+])
+async def test_enforce_claude_5_5_rated_not_unpriced(
+    anon_client, db_session, sample_agent, monkeypatch, model, upstream_model, vendor, credits,
+):
+    _set_mode(monkeypatch, "enforce")
+    transport, calls = _anthropic_upstream(model=upstream_model)
+    client = httpx.AsyncClient(transport=transport)
+    monkeypatch.setattr("cloud.api.gateway_proxy._get_client", lambda: client)
+    base = model if model.count("-") == 3 else model.rsplit("-", 1)[0]
+    db_session.add(GatewayModel(provider="anthropic", model=base,
+                                kinds=["reasoning"], aliases=[], enabled=True))
+    await db_session.flush()
+    token = await _seed_billing_gateway(db_session, sample_agent)
+    body = json.dumps({"model": model, "max_tokens": 100, "messages": []})
+    r = await _call_messages(anon_client, token, body=body)
+    assert r.status_code == 200, r.text
+    assert len(calls) == 1
+    ran = await billing_worker.run_once(db_session, worker_id="test")
+    await db_session.commit()
+    assert ran == 1
+    charges = await _rows(db_session, RatedCharge)
+    assert charges[0].charge_status == "settled"
+    assert charges[0].vendor_cost_micro_usd == vendor
+    assert charges[0].credits == credits
