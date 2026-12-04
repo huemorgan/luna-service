@@ -132,13 +132,12 @@ def _clean_header(value: str | None, max_len: int = 120) -> str | None:
 
 
 def canonical_model(catalog: list[dict], provider: str, model: str) -> str:
-    """Resolve a catalog alias to its canonical model id."""
-    for entry in catalog:
-        if entry.get("provider") != provider:
-            continue
-        if entry.get("model") == model or model in (entry.get("aliases") or []):
-            return entry["model"]
-    return model
+    """Resolve a catalog alias (or dated/undated Anthropic form) to its
+    canonical model id."""
+    from cloud.provisioning.model_catalog import catalog_entry
+
+    entry = catalog_entry(catalog, provider, model)
+    return entry["model"] if entry is not None else model
 
 
 @dataclass

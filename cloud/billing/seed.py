@@ -40,6 +40,8 @@ def commercial_v1_config() -> dict:
         # though their token rates sit at or below sonnet's.
         "top_tier_models": [
             "claude-opus-4-6", "gpt-5.5", "grok-4.5", "kimi-k3",
+            # Claude Opus 5.5 — flagship like Opus 4.6.
+            "claude-opus-5-5",
             # OpenAI Realtime voice (flagship voice model — tier is capability,
             # not token price). Billed per session via the voice_session SKU.
             # Exact API model id as sent by plugin-voice — coverage is an
@@ -54,6 +56,7 @@ def commercial_v1_config() -> dict:
         # closed at rating). Publish rejects uncovered enabled gateway models.
         "mid_tier_models": [
             "claude-sonnet-4-5-20250929",
+            "claude-sonnet-5-5",
             "claude-haiku-4-5-20251001",
             "claude-sonnet-4-20250514",  # deprecated but still enabled in the catalog
             "gpt-4o",

@@ -164,6 +164,33 @@ class RatingResult:
     attempt_costs_micro_usd: list[int] = field(default_factory=list)
 
 
+def _rate_for(
+    rates: dict[tuple[str, str, str], tuple[int, int]],
+    provider: str,
+    model: str,
+    dimension: str,
+) -> tuple[int, int] | None:
+    """Exact (provider, model, dimension) rate; for Anthropic, a dated id
+    falls back to the rate of its undated base and vice versa (upstream may
+    report claude-x-YYYYMMDD for a model rated as claude-x, or the reverse)."""
+    rate = rates.get((provider, model, dimension))
+    if rate is not None or provider != "anthropic":
+        return rate
+    from cloud.provisioning.model_catalog import undated_model
+
+    base = undated_model(model)
+    if not base.startswith("claude-"):
+        return None
+    if base != model:
+        rate = rates.get((provider, base, dimension))
+        if rate is not None:
+            return rate
+    for (p, sku, dim), r in rates.items():
+        if p == provider and dim == dimension and undated_model(sku) == base:
+            return r
+    return None
+
+
 def _attempt_parts(
     rates: dict[tuple[str, str, str], tuple[int, int]],
     attempt: AttemptFacts,
@@ -173,7 +200,7 @@ def _attempt_parts(
     for dimension, quantity in attempt.dimensions.items():
         if quantity <= 0:
             continue
-        rate = rates.get((attempt.provider, attempt.model or "", dimension))
+        rate = _rate_for(rates, attempt.provider, attempt.model or "", dimension)
         if rate is None:
             # A dimension without a rate is recorded, never guessed: the
             # vendor total undercounts by that dimension and the gap is

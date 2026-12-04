@@ -12,6 +12,7 @@ enabled rows) + LUNA_PRIMARY_MODEL / LUNA_FAST_MODEL (provider:model).
 from __future__ import annotations
 
 import logging
+import re
 import time
 
 from sqlalchemy import select
@@ -168,12 +169,45 @@ def resolve_default_heads(
     }
 
 
-def catalog_has(catalog: list[dict], provider: str, model: str) -> bool:
-    """True if `model` (id or alias) is an enabled catalog entry for `provider`.
-    Used by the proxy wall — kind-agnostic (any purpose counts)."""
+# Anthropic snapshot ids carry an 8-digit date suffix
+# (claude-sonnet-4-5-20250929); the same model is also requested undated
+# (claude-sonnet-4-5). Both forms resolve to one catalog entry.
+_DATED_ANTHROPIC = re.compile(r"^(claude-[a-z0-9.-]+?)-(\d{8})$")
+
+
+def undated_model(model: str) -> str:
+    """claude-*-YYYYMMDD → claude-*; any other id unchanged."""
+    m = _DATED_ANTHROPIC.match(model)
+    return m.group(1) if m else model
+
+
+def catalog_entry(catalog: list[dict], provider: str, model: str) -> dict | None:
+    """The enabled catalog entry `model` names for `provider`, or None.
+
+    Exact id or alias first. For Anthropic only, a dated id then resolves to
+    the entry whose id has the same undated base, and an undated id to a dated
+    entry (claude-sonnet-4-5 ↔ claude-sonnet-4-5-20250929). The base must
+    equal an entry id's base exactly, so no other model is opened; aliases
+    are matched exactly only.
+    """
     for e in catalog:
         if e["provider"] != provider:
             continue
         if e["model"] == model or model in (e.get("aliases") or []):
-            return True
-    return False
+            return e
+    if provider != "anthropic":
+        return None
+    base = undated_model(model)
+    if not base.startswith("claude-"):
+        return None
+    for e in catalog:
+        if e["provider"] == provider and undated_model(e["model"]) == base:
+            return e
+    return None
+
+
+def catalog_has(catalog: list[dict], provider: str, model: str) -> bool:
+    """True if `model` (id, alias, or dated/undated Anthropic form) is an
+    enabled catalog entry for `provider`. Used by the proxy wall —
+    kind-agnostic (any purpose counts)."""
+    return catalog_entry(catalog, provider, model) is not None

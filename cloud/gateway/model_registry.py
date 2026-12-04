@@ -36,6 +36,22 @@ SEED_MODELS: list[dict] = [
         "kinds": ["summarization"], "aliases": ["haiku", "claude-haiku"],
         "recommended_default": True, "input_cost": 1.0, "output_cost": 5.0,
     },
+    # Claude 5.5 (Luna Local picks these ids directly). The bare opus/sonnet/
+    # claude-* aliases stay on the 4.x entries — moving them would change
+    # defaults. List prices per Mtok and the 1M context window, as Luna's own
+    # shipped catalog has them.
+    {
+        "provider": "anthropic", "model": "claude-opus-5-5",
+        "label": "Claude Opus 5.5", "context_window": 1000000,
+        "kinds": ["reasoning"], "aliases": ["opus-5.5"],
+        "input_cost": 4.0, "output_cost": 20.0,
+    },
+    {
+        "provider": "anthropic", "model": "claude-sonnet-5-5",
+        "label": "Claude Sonnet 5.5", "context_window": 1000000,
+        "kinds": ["reasoning", "summarization"], "aliases": ["sonnet-5.5"],
+        "input_cost": 2.0, "output_cost": 10.0,
+    },
     # claude-sonnet-4-20250514 ("Sonnet 4 legacy") was a transition entry for
     # pre-018 machines; removed 2026-07-22 (053) once no machine pinned it.
     # ---- OpenAI ----
