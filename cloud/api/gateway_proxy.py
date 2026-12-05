@@ -688,7 +688,9 @@ async def _proxy_request(
                     agent_id=agent_id, service_slug=service_slug, billable=False,
                     key_id=None, status_code=402, input_tokens=0, output_tokens=0,
                 )
-                return enforcement.block_response(billing.block, billing.block_message)
+                return enforcement.block_response(
+                    billing.block, billing.block_message, agent_id=agent_id,
+                )
             body = billing.body or body
             # After billing may have rewritten the body, still strip a tenant
             # token mistakenly sent as JSON api_key (Tavily 401 class of bug).

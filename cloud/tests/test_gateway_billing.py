@@ -1048,6 +1048,13 @@ async def test_luna_daily_limit_blocks_in_enforce(
     # The ledger's specific explanation travels in the frozen contract's message.
     assert "1-credit limit today" in err["message"]
     assert "workspace owner" in err["message"]
+    # A link to the page where the owner changes this Luna's limits travels
+    # both as a field and at the end of the text (for Lunas that ignore the field).
+    from cloud.config import get_settings
+    want = (f"{get_settings().base_url.rstrip('/')}/dashboard/usage"
+            f"?agent={sample_agent.id}&limits=1")
+    assert err["manage_url"] == want
+    assert err["message"].endswith(f"Change the limit: {want}")
     assert anthropic_upstream == []
 
 
@@ -1525,3 +1532,26 @@ async def test_enforce_claude_5_5_rated_not_unpriced(
     assert charges[0].charge_status == "settled"
     assert charges[0].vendor_cost_micro_usd == vendor
     assert charges[0].credits == credits
+
+
+async def test_block_response_manage_url_only_for_fixable_codes(monkeypatch):
+    from types import SimpleNamespace
+    from cloud.gateway import enforcement
+    import json as _json
+    import uuid as _uuid
+    monkeypatch.setattr(enforcement, "get_settings",
+                        lambda: SimpleNamespace(base_url="https://luna.com.ai/"))
+    aid = _uuid.uuid4()
+    for code in ("luna_daily_limit", "luna_monthly_limit"):
+        err = _json.loads(enforcement.block_response(code, None, agent_id=aid).body)["error"]
+        url = f"https://luna.com.ai/dashboard/usage?agent={aid}&limits=1"
+        assert err["manage_url"] == url
+        assert err["message"] == f"{enforcement.BLOCK_MESSAGES[code]} Change the limit: {url}"
+    err = _json.loads(enforcement.block_response("credits_exhausted").body)["error"]
+    assert err["manage_url"] == "https://luna.com.ai/dashboard/usage"
+    assert err["message"].endswith("Add credits: https://luna.com.ai/dashboard/usage")
+    for code in ("hosting_payment_due", "sku_unpriced", "exposure_limit",
+                 "billing_temporarily_unavailable"):
+        err = _json.loads(enforcement.block_response(code, agent_id=aid).body)["error"]
+        assert "manage_url" not in err
+        assert err["message"] == enforcement.BLOCK_MESSAGES[code]

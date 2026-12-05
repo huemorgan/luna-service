@@ -99,20 +99,43 @@ def billing_mode() -> str:
     return mode
 
 
-def block_response(code: str, message: str | None = None) -> JSONResponse:
+# Refusals the customer can fix themselves on the dashboard: the reply carries
+# a structured `manage_url` and its message ends with the same link, so a Luna
+# that does not know the field still shows the user where to go.
+_MANAGE_CODES = {"credits_exhausted", "luna_daily_limit", "luna_monthly_limit"}
+
+
+def manage_url(code: str, agent_id: uuid.UUID | str | None = None) -> str | None:
+    """Dashboard page where the owner changes this Luna's limits (or adds credits)."""
+    if code not in _MANAGE_CODES:
+        return None
+    base = (get_settings().base_url or "").rstrip("/")
+    if agent_id:
+        return f"{base}/dashboard/usage?agent={agent_id}&limits=1"
+    return f"{base}/dashboard/usage"
+
+
+def block_response(
+    code: str,
+    message: str | None = None,
+    agent_id: uuid.UUID | str | None = None,
+) -> JSONResponse:
     """Frozen machine-readable 402 block contract. `message` overrides the
-    generic text with the ledger's specific explanation when it has one."""
-    return JSONResponse(
-        status_code=402,
-        content={
-            "error": {
-                "type": "billing",
-                "code": code,
-                "message": message or BLOCK_MESSAGES[code],
-                "retryable": code in _RETRYABLE,
-            }
-        },
-    )
+    generic text with the ledger's specific explanation when it has one.
+    Limit and credit refusals add `manage_url` (and end the text with it)."""
+    text = message or BLOCK_MESSAGES[code]
+    error = {
+        "type": "billing",
+        "code": code,
+        "message": text,
+        "retryable": code in _RETRYABLE,
+    }
+    url = manage_url(code, agent_id)
+    if url:
+        label = "Add credits" if code == "credits_exhausted" else "Change the limit"
+        error["message"] = f"{text.rstrip()} {label}: {url}"
+        error["manage_url"] = url
+    return JSONResponse(status_code=402, content={"error": error})
 
 
 def _utcnow() -> datetime:

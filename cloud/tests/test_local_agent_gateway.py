@@ -345,9 +345,12 @@ async def test_credits_exhausted_at_balance_zero_with_the_frozen_body(
     assert r.status_code == 402
     body = r.json()
     assert set(body) == {"error"}
-    assert set(body["error"]) == {"type", "code", "message", "retryable"}
+    # The frozen four keys, plus the additive manage_url (where to add credits).
+    assert set(body["error"]) == {"type", "code", "message", "retryable", "manage_url"}
     assert body["error"]["type"] == "billing"
     assert body["error"]["code"] == "credits_exhausted"
+    assert body["error"]["manage_url"].endswith(f"/dashboard/usage?agent={mac.agent_id}&limits=1")
+    assert body["error"]["message"].endswith(body["error"]["manage_url"])
     assert body["error"]["retryable"] is False
     assert isinstance(body["error"]["message"], str) and body["error"]["message"]
     assert len(upstream.calls) == 1        # the second call never left
