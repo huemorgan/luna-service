@@ -49,6 +49,10 @@ EXPECTED_DEFAULTS = {
     "accept_error_reports": True,
     "accept_feedback": True,
     "accept_chat_feed": False,
+    "remote_enabled": False,
+    "remote_allowed_emails": [],
+    "remote_max_streams": 32,
+    "remote_session_minutes": 720,
 }
 
 

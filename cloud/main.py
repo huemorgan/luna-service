@@ -33,6 +33,10 @@ from cloud.api.local_agent_routes import session_router as local_agent_session_r
 from cloud.api.plugin_catalog_routes import router as plugin_catalog_router
 from cloud.api.downloads_routes import router as downloads_router
 from cloud.api.mock_routes import router as mock_router
+from cloud.api.phone_tunnel_routes import device_router as phone_tunnel_device_router
+from cloud.api.phone_tunnel_routes import internal_router as phone_tunnel_internal_router
+from cloud.api.phone_tunnel_routes import proxy_router as phone_tunnel_proxy_router
+from cloud.api.phone_tunnel_routes import session_router as phone_tunnel_session_router
 from cloud.api.proxy import router as proxy_router
 from cloud.api.relay_routes import router as relay_router
 from cloud.api.scheduler_agent_routes import router as scheduler_agent_router
@@ -295,6 +299,14 @@ def create_app() -> FastAPI:
     app.include_router(local_agent_session_router)
     app.include_router(local_agent_device_router)
     app.include_router(local_agent_device_router, prefix="/proxy")
+    # Phone tunnel (plan 085): a Luna on a Mac, reached from a phone or a
+    # browser through the tunnel service. Off until the policy and the
+    # tunnel's address and secrets say otherwise.
+    app.include_router(phone_tunnel_internal_router)
+    app.include_router(phone_tunnel_device_router)
+    app.include_router(phone_tunnel_device_router, prefix="/proxy")
+    app.include_router(phone_tunnel_session_router)
+    app.include_router(phone_tunnel_proxy_router)
     app.include_router(plugin_catalog_router)
     # Luna for Mac downloads, signed-in users only (plan 084).
     app.include_router(downloads_router)

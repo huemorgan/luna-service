@@ -137,8 +137,18 @@ class LocalAgentPolicy(BaseModel):
     accept_error_reports: StrictBool = True
     accept_feedback: StrictBool = True
     accept_chat_feed: StrictBool = False
+    # Plan 085: reaching a Luna on a Mac from a phone or a browser, through the
+    # tunnel service. Master switch and kill switch of that alone.
+    remote_enabled: StrictBool = False
+    # When non-empty only these users may connect a Mac to the tunnel or open
+    # a Luna through it. Lowercase.
+    remote_allowed_emails: tuple[str, ...] = ()
+    # Open requests per Mac at one time.
+    remote_max_streams: StrictInt = Field(32, ge=1, le=256)
+    # How long a phone's approval on the Mac lasts without being used.
+    remote_session_minutes: StrictInt = Field(720, ge=5, le=43_200)
 
-    @field_validator("allowed_emails", mode="before")
+    @field_validator("allowed_emails", "remote_allowed_emails", mode="before")
     @classmethod
     def _check_emails(cls, v: Any) -> Any:
         if not isinstance(v, (list, tuple)):
@@ -220,6 +230,12 @@ class LocalAgentPolicy(BaseModel):
         if not self.allowed_emails:
             return True
         return bool(email) and email.strip().lower() in self.allowed_emails
+
+    def remote_email_allowed(self, email: str | None) -> bool:
+        """The same rule as ``email_allowed``, for remote access (plan 085)."""
+        if not self.remote_allowed_emails:
+            return True
+        return bool(email) and email.strip().lower() in self.remote_allowed_emails
 
     def cap_for(self, account_id: uuid.UUID | str) -> int:
         """Most local agents this account may hold."""

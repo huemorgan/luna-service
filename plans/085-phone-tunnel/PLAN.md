@@ -103,7 +103,7 @@ how long an approved phone stays approved without being used).
   `event` (`requested`, `approved`, `denied`, `revoked`, `session_started`), `at`. No paths, no
   content.
 
-**Internal API for the tunnel** (`cloud/api/tunnel_internal_routes.py`, bearer
+**Internal API for the tunnel** (`cloud/api/phone_tunnel_routes.py`, bearer
 `TUNNEL_CALLBACK_SECRET`, refused when the secret is unset):
 
 - `POST /api/internal/tunnel/authorize` `{token}` → `{agent_id, account_id, limits}` or a
@@ -120,14 +120,13 @@ keeps the secret in the Keychain and sends `X-Luna-Client: <id>.<secret>`; a bro
 same value in an `HttpOnly` cookie scoped to `/l/`. luna-service stores a sha256 only. A request
 to `/l/` without a valid client gets one created (browser) or a 401 `client_required` (app).
 
-**The route: `/l/<slug>/<path>`** (`cloud/api/local_proxy.py`), all methods and the websocket.
+**The route: `/l/<slug>/<path>`** (`cloud/api/phone_tunnel_routes.py`), all methods and the websocket.
 In order: session and membership (as `/a/`); the `local_lunas` row by slug, its device row linked
 and not deleted; policy `remote_enabled` and the allow list (404 for a person the policy leaves
 out, so the feature is invisible); the Luna's own `remote_enabled` (403 `remote_off`); the
-client; then forward to `{tunnel_host}/t/<agent id>/<luna key>/<path>` with the viewer. It reuses
-`_proxy_request`'s streaming, SSE and HTML path rewrite with the prefix `/l/<slug>`, after that
-function takes the prefix and the target as arguments (hosted behaviour pinned by the existing
-proxy tests before the refactor). It never sends `x-luna-proxy-secret`, cookies or the session to
+client; then forward to `{tunnel_host}/t/<agent id>/<luna key>/<path>` with the viewer. It has its own
+forwarding function and reuses the hosted proxy's HTML path rewrite, page detection and websocket
+pump as they are; `_proxy_request` is not changed, so hosted behaviour cannot move. It never sends `x-luna-proxy-secret`, cookies or the session to
 the tunnel. Tunnel answers map to pages a person can read: `device_offline` → "This Mac is
 offline or Luna is closed", `not_approved` → "Approve this phone on the Mac" (the page polls and
 continues by itself), `remote_off` → "Remote access is off for this Luna".
@@ -191,6 +190,23 @@ request within 30. The tunnel service can be suspended without touching hosted L
 - Render's free TLS and websocket idle limits: the 25 second ping keeps connections alive.
 - A stolen phone session plus a stolen client secret is a remote user of the Mac's Luna until
   revoked. Mitigations are in section 3; the app adds Face ID.
+
+- **Same origin.** `/l/<slug>/` serves a page from a Luna on a member's Mac on the luna.com.ai
+  origin, as `/a/<slug>/` does for hosted Lunas. A script in that page runs with the viewer's
+  luna.com.ai session. Only members of the Mac's account can open it, and a Luna's `Set-Cookie`
+  for `luna_session` or `luna_client` is dropped, but a hostile Luna on a shared account could act
+  as another member. Before the allow list is widened past single-person accounts, move `/l/` to
+  its own origin (for example `local.luna.com.ai`) with a one-time hand-off from luna.com.ai.
+- An unlinked Mac's tunnel is cut at the tunnel's next re-check (within 60 seconds), not at once;
+  `/l/` refuses it at once because the row is no longer linked.
+
+## Built so far
+
+- `tunnel/`: the service, 35 tests.
+- luna-service: policy keys, migration 0025, `cloud/gateway/phone_tunnel.py`,
+  `cloud/api/phone_tunnel_routes.py` (also `GET /api/agent/local/remote`, where a Mac asks
+  whether and where to connect), 32 tests in `cloud/tests/test_phone_tunnel.py`.
+- Not built yet: the dashboard list (the API it needs is there), the Render service entry.
 
 ## Acceptance
 

@@ -110,6 +110,19 @@ def _reset_local_agent_caches():
 
 
 @pytest.fixture(autouse=True)
+def _reset_phone_tunnel(monkeypatch):
+    """Phone tunnel (plan 085): not configured unless a test says so, and its
+    status cache never leaks from one test into another."""
+    from cloud.gateway import phone_tunnel
+    for name in ("CLOUD_TUNNEL_URL", "CLOUD_TUNNEL_PUBLIC_URL", "CLOUD_TUNNEL_SERVICE_SECRET",
+                 "CLOUD_TUNNEL_CALLBACK_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    phone_tunnel.reset_caches()
+    yield
+    phone_tunnel.reset_caches()
+
+
+@pytest.fixture(autouse=True)
 def _reset_local_limits():
     """Local agents: the per-device request limiter and the throttle of the
     last-used write live in process memory; empty both around every test so
