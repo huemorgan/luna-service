@@ -223,3 +223,12 @@ loopback ports: listing with the online mark, the question at the Mac, approval,
 the owner, streaming, websocket both ways, a foreign Origin refused, a second browser asking
 again, revoke, and the switch at the Mac. It is skipped unless `LUNACTL` names a built lunactl.
 
+### Dashboard and Render (2026-12-11)
+
+- `cloud/ui/src/components/LocalLunaList.tsx`: under "On your Mac", the Lunas that can be
+  opened, each with its state and an Open link to `/l/<slug>/`. Nothing shows while remote
+  access is off for the account.
+- `cloud/render.yaml`: the `luna-tunnel` service. Its two secrets and `CLOUD_TUNNEL_URL`,
+  `CLOUD_TUNNEL_PUBLIC_URL`, `CLOUD_TUNNEL_SERVICE_SECRET`, `CLOUD_TUNNEL_CALLBACK_SECRET`
+  on luna-service are set by hand at release; until then everything stays off.
+

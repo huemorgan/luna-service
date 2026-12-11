@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import StatusBreakdown from './billing/StatusBreakdown';
 import AppHeader from '../components/AppHeader';
 import { LocalAgentCard } from '../components/LocalAgentCard';
+import { LocalLunaList } from '../components/LocalLunaList';
 import { CREDIT_COLORS } from './billing/api';
 import type { BillingSummary, Grant } from './billing/api';
 import { localActionError, showLocalSection } from './localAgents';
@@ -477,6 +478,8 @@ export default function Dashboard() {
                 </p>
               </div>
             )}
+
+            {localList && localList.enabled && localList.agents.length > 0 && <LocalLunaList />}
 
             {localList && localList.agents.length > 0 && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
