@@ -56,11 +56,14 @@ device). One connection per device; a second one replaces the first.
 | Direction | Message | Meaning |
 |---|---|---|
 | Mac → tunnel | `hello {protocol: 1, app_version, lunas: [{key, name, port_ok, remote}]}` | Sent first and whenever the list changes. `key` is the Luna's stable id on that Mac; `remote` is the per-Luna switch. |
+| tunnel → Mac | `ready {protocol, max_streams, max_body_bytes}` | The answer to the first hello. |
 | tunnel → Mac | `open {stream, luna, method, path, query, headers, viewer}` | A request for one Luna. `viewer` = `{user_id, email, client_id, client_label, client_kind}` as luna-service authenticated it. |
 | both | binary `BODY` / `END` | Request body up, response body down, in chunks of at most 64 KiB. |
 | Mac → tunnel | `head {stream, status, headers}` | Response start. |
 | tunnel → Mac | `ws_open {stream, luna, path, query, headers, viewer}` | A websocket for one Luna. |
+| Mac → tunnel | `ws_accept {stream, subprotocol?}` | The Luna took the websocket. |
 | both | binary `WS_TEXT` / `WS_BIN`, `ws_close {stream, code}` | Websocket messages. |
+| Mac → tunnel | `event {luna, client_id, event}` | An approval, a denial or a revoke made on the Mac, for the access log. |
 | both | `reset {stream, reason}` | Either side gives up on a stream (client went away, Luna down, not approved). |
 | Mac → tunnel | `refuse {stream, code}` | `not_approved`, `remote_off`, `luna_down`, `unknown_luna`. Maps to 403 / 403 / 503 / 404. |
 | both | `ping` / `pong` | Every 25 seconds; two misses close the connection. |
@@ -72,7 +75,9 @@ instead of growing memory.
 **luna-service side: `ANY /t/<agent id>/<luna key>/<path>`** and the websocket of the same path,
 `Authorization: Bearer <TUNNEL_SERVICE_SECRET>`, the viewer in `x-luna-viewer` (JSON, base64).
 Answers the Mac's response as a stream; 503 `device_offline` when no tunnel is connected;
-`GET /devices/<agent id>` says whether a Mac is connected and lists its Lunas; `/healthz`.
+`POST /devices {agent_ids}` says which Macs are connected and lists their Lunas;
+`POST /devices/<agent id>/disconnect` cuts one off at once (unlink, revoke); `/healthz`.
+A message kind the tunnel does not know is ignored, so a newer app works with an older tunnel.
 
 Growing later: more tunnel services (`luna-tunnel-2`, …), each device pinned to one by a
 `tunnel_host` the authorize call hands out and luna-service remembers. Nothing in the protocol
@@ -131,7 +136,7 @@ continues by itself), `remote_off` → "Remote access is off for this Luna".
 
 **Listing.** `GET /api/local-lunas` (session) → every Luna on every Mac of the account:
 `{id, slug, name, device: {id, label}, online, remote_enabled, url: "/l/<slug>/"}`. `online`
-comes from one call to the tunnel's `/devices`, cached 5 seconds. `GET /api/agents` is unchanged.
+comes from one call to the tunnel's `POST /devices`, cached 5 seconds. `GET /api/agents` is unchanged.
 
 **Dashboard.** The "On your Mac" card (plan 083) lists the Mac's Lunas, each with Open (to
 `/l/<slug>/`) when online and switched on, and a "Phones and browsers" list with Revoke.
