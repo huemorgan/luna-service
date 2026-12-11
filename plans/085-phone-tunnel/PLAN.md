@@ -214,3 +214,12 @@ request within 30. The tunnel service can be suspended without touching hosted L
 - Feature on for the owner: the Mac shows online in `GET /api/local-lunas`; a phone browser opens
   `/l/<slug>/`, the Mac asks, after Allow the chat works with streaming; Revoke in the dashboard
   cuts it off on the next request; quitting Luna.app shows the offline page.
+
+### End to end (2026-12-11)
+
+`cloud/tests/test_phone_tunnel_e2e.py` runs luna-service, the real tunnel service, the Mac
+app's tunnel client (luna-mac plan 010, `lunactl remote bridge`) and a stand-in Luna on
+loopback ports: listing with the online mark, the question at the Mac, approval, requests as
+the owner, streaming, websocket both ways, a foreign Origin refused, a second browser asking
+again, revoke, and the switch at the Mac. It is skipped unless `LUNACTL` names a built lunactl.
+

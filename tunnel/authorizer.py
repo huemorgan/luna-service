@@ -69,12 +69,16 @@ class HttpAuthorizer(Authorizer):
 
     async def hello(self, agent_id: str, lunas: list[dict]) -> None:
         try:
-            await self._post("hello", {"agent_id": agent_id, "lunas": lunas})
+            r = await self._post("hello", {"agent_id": agent_id, "lunas": lunas})
+            if r.status_code != 200:
+                log.warning("hello: luna-service answered %s", r.status_code)
         except httpx.HTTPError as exc:
             log.warning("hello: luna-service unreachable (%s)", type(exc).__name__)
 
     async def event(self, agent_id: str, payload: dict) -> None:
         try:
-            await self._post("event", {"agent_id": agent_id, **payload})
+            r = await self._post("event", {"agent_id": agent_id, **payload})
+            if r.status_code != 200:
+                log.warning("event: luna-service answered %s", r.status_code)
         except httpx.HTTPError as exc:
             log.warning("event: luna-service unreachable (%s)", type(exc).__name__)
