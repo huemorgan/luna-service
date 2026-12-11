@@ -30,6 +30,27 @@ services:
       - key: CLOUD_BASE_URL
         value: https://luna.com.ai
 
+  # luna-tunnel (plan 085): keeps the outbound connections of the Macs that
+  # switched phone access on. One instance, one worker: every tunnel lives in
+  # its memory. Nothing uses it until CLOUD_TUNNEL_URL is set on luna-service
+  # and `remote_enabled` is switched on in the local-agent policy.
+  - type: web
+    name: luna-tunnel
+    runtime: docker
+    dockerfilePath: ./tunnel/Dockerfile
+    dockerContext: .
+    plan: starter
+    region: oregon
+    numInstances: 1
+    healthCheckPath: /healthz
+    envVars:
+      - key: TUNNEL_LUNA_SERVICE_URL
+        value: https://luna.com.ai
+      - key: TUNNEL_SERVICE_SECRET
+        sync: false
+      - key: TUNNEL_CALLBACK_SECRET
+        sync: false
+
 databases:
   - name: luna-service-cp
     # SPEED101 (plan 037 §13): live DB is accelerated-16gb (upgraded Jul 2026).

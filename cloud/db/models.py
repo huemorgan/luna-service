@@ -307,6 +307,70 @@ class LocalAgentDeviceLink(Base):
     last_poll_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class LocalLuna(Base):
+    """Plan 085: one Luna on a Mac, as the Mac's tunnel connection reported it.
+
+    ``agent_id`` is the Mac (a local agent). ``luna_key`` is the Luna's stable
+    id on that Mac. ``remote_enabled`` mirrors the switch in the Mac app; the
+    Mac enforces it, this copy is for listing and for refusing early.
+    """
+
+    __tablename__ = "local_lunas"
+    __table_args__ = (
+        Index("uq_local_lunas_agent_key", "agent_id", "luna_key", unique=True),
+        Index("uq_local_lunas_slug", "slug", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_new_uuid)
+    agent_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"))
+    luna_key: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    slug: Mapped[str] = mapped_column(Text)
+    remote_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RemoteClient(Base):
+    """Plan 085: a phone or a browser that asked to open a Luna on a Mac.
+
+    The Mac holds the approvals; this row gives the client an id the Mac can
+    approve, and lets the dashboard list and revoke. The secret is kept as a
+    sha256 only.
+    """
+
+    __tablename__ = "remote_clients"
+    __table_args__ = (Index("ix_remote_clients_account", "account_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_new_uuid)
+    account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"))
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(Text)
+    label: Mapped[str] = mapped_column(Text)
+    secret_hash: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RemoteAccessLog(Base):
+    """Plan 085: who was given, refused or lost access to a Luna on a Mac, and
+    when. No paths and no content."""
+
+    __tablename__ = "remote_access_log"
+    __table_args__ = (Index("ix_remote_access_log_account_at", "account_id", "at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_new_uuid)
+    account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"))
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    local_luna_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    client_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    event: Mapped[str] = mapped_column(Text)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
 class UsageEvent(Base):
     """One row per proxied request. billable=False for BYOK passthrough."""
 
