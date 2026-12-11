@@ -72,6 +72,10 @@ def commercial_v1_config() -> dict:
             # 070: Qwen workhorses — agentic coder + cheap fast tier.
             "qwen3-coder-next",
             "qwen3.7-flash",
+            # 086: open models through OpenRouter (OpenRouter's own ids).
+            "thinkingmachines/inkling-2-mini",
+            "thinkingmachines/inkling-2-small",
+            "qwen/qwen4-35b-a3b",
             # Image-generation models (041) — margin llm_constants[context][mid].
             "gemini-3-pro-image",
             "gemini-2.5-flash-image",

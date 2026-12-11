@@ -69,7 +69,7 @@ LOCAL_RUNTIME_KIND = "local"
 STATUS_LINKED = "linked"
 STATUS_UNLINKED = "unlinked"
 
-DEFAULT_ALLOWED_SERVICES = ("anthropic", "openai", "xai", "moonshot", "qwen")
+DEFAULT_ALLOWED_SERVICES = ("anthropic", "openai", "xai", "moonshot", "qwen", "openrouter")
 
 MAX_ALLOWED_EMAILS = 200
 MAX_ALLOWED_SERVICES = 100

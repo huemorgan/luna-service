@@ -146,6 +146,29 @@ SEED_MODELS: list[dict] = [
         "kinds": ["reasoning", "summarization"], "aliases": ["qwen-flash", "qwen3.7-flash-latest"],
         "input_cost": 0.03, "output_cost": 0.13,
     },
+    # ---- OpenRouter (086) ---- open models only. Ids are OpenRouter's own
+    # (vendor/model), sent upstream as is. Not in hosted machines' catalog
+    # (model_catalog.hosted_catalog); a Mac gets them once the openrouter
+    # service has a key. Costs: list price of the upstream we pin (Mini:
+    # io.net), retrieved 2026-12-11.
+    {
+        "provider": "openrouter", "model": "thinkingmachines/inkling-2-mini",
+        "label": "Inkling 2 Mini", "context_window": 1048576,
+        "kinds": ["reasoning", "summarization"],
+        "input_cost": 0.114, "output_cost": 0.4275,
+    },
+    {
+        "provider": "openrouter", "model": "thinkingmachines/inkling-2-small",
+        "label": "Inkling 2 Small", "context_window": 1048576,
+        "kinds": ["reasoning", "summarization"],
+        "input_cost": 0.15, "output_cost": 0.5,
+    },
+    {
+        "provider": "openrouter", "model": "qwen/qwen4-35b-a3b",
+        "label": "Qwen 4 35B-A3B", "context_window": 1000000,
+        "kinds": ["reasoning", "summarization"],
+        "input_cost": 0.06, "output_cost": 0.36,
+    },
 ]
 
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Loader2, Plus, Trash2, Cpu, Pencil } from 'lucide-react';
+import { Loader2, Plus, Trash2, Cpu, Pencil, KeyRound } from 'lucide-react';
 import DefaultsTabs from './DefaultsTabs';
 
 type ModelKind = 'reasoning' | 'summarization' | 'embedding';
@@ -23,6 +23,9 @@ interface CatalogModel {
 
 const API = '/api/admin/gateway';
 const ALL_KINDS: ModelKind[] = ['reasoning', 'summarization', 'embedding'];
+// Gateway services that serve catalog models (provider == service slug).
+// openrouter (086) = open models only, e.g. thinkingmachines/inkling-2-mini.
+const PROVIDERS = ['anthropic', 'openai', 'xai', 'moonshot', 'qwen', 'gemini', 'openrouter'];
 
 /**
  * The global model catalog every Luna instance picks from (injected as
@@ -35,6 +38,7 @@ export default function ModelsPage() {
   const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
   const [editing, setEditing] = useState<CatalogModel | null>(null);
+  const [addingKeyFor, setAddingKeyFor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = async () => {
@@ -115,7 +119,22 @@ export default function ModelsPage() {
                   <span className="px-1.5 py-0.5 rounded" style={{ background: 'var(--ink)', color: list[0]?.key_count ? '#78dca0' : '#ff6b6b' }}>
                     {list[0]?.key_count || 0} key{list[0]?.key_count === 1 ? '' : 's'}
                   </span>
+                  <button
+                    onClick={() => setAddingKeyFor(v => v === provider ? null : provider)}
+                    className="flex items-center gap-1 px-1.5 py-0.5 rounded normal-case tracking-normal hover:opacity-80"
+                    style={{ background: 'var(--ink)', color: 'var(--moon)' }}
+                    title={`Add a ${provider} API key to the gateway key pool`}
+                  >
+                    <KeyRound size={11} /> Add key
+                  </button>
                 </div>
+                {addingKeyFor === provider && (
+                  <ProviderKeyForm
+                    provider={provider}
+                    onDone={() => { setAddingKeyFor(null); refresh(); }}
+                    onError={setError}
+                  />
+                )}
                 <div className="space-y-1.5">
                   {list.map(m => (
                     <div
@@ -219,8 +238,7 @@ function ModelForm({ model, onDone, onError }: { model?: CatalogModel; onDone: (
         {!editing && (
           <>
             <select value={provider} onChange={e => setProvider(e.target.value)} className="px-2 py-1.5 rounded-lg text-xs outline-none" style={inputStyle}>
-              <option value="anthropic">anthropic</option>
-              <option value="openai">openai</option>
+              {PROVIDERS.map(p => <option key={p} value={p}>{p}</option>)}
             </select>
             <input type="text" value={modelId} onChange={e => setModelId(e.target.value)} placeholder="model id (e.g. gpt-4.1)"
               className="w-48 px-2.5 py-1.5 rounded-lg text-xs outline-none" style={inputStyle} autoFocus />
@@ -250,6 +268,63 @@ function ModelForm({ model, onDone, onError }: { model?: CatalogModel; onDone: (
           {saving ? <Loader2 className="animate-spin" size={12} /> : editing ? 'Save' : 'Create'}
         </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Add a key for a provider straight from the catalog (plan 086): global scope,
+ * next free priority. The value is write-only — it goes to the encrypted key
+ * pool and is never shown again. Agent-scoped keys and priorities stay in
+ * Services → Key Registry.
+ */
+function ProviderKeyForm({ provider, onDone, onError }: { provider: string; onDone: () => void; onError: (m: string | null) => void }) {
+  const [apiKey, setApiKey] = useState('');
+  const [label, setLabel] = useState(`${provider}-main`);
+  const [saving, setSaving] = useState(false);
+
+  const submit = async () => {
+    setSaving(true); onError(null);
+    const existing = await fetch(`${API}/services/${provider}/keys`);
+    if (!existing.ok) {
+      setSaving(false);
+      onError(existing.status === 404 ? `No gateway service '${provider}'` : `Failed (${existing.status})`);
+      return;
+    }
+    const keys: { scope: string; priority: number }[] = await existing.json();
+    const used = keys.filter(k => k.scope === 'global').map(k => k.priority);
+    const priority = used.length ? Math.max(...used) + 1 : 1;
+    const res = await fetch(`${API}/services/${provider}/keys`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ api_key: apiKey.trim(), label, priority, scope: 'global' }),
+    });
+    setSaving(false);
+    if (res.ok) { setApiKey(''); onDone(); }
+    else onError((await res.json().catch(() => null))?.detail || `Failed (${res.status})`);
+  };
+
+  const inputStyle = { background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--ink-lighter)' };
+
+  return (
+    <div className="rounded-lg p-3 mb-2 flex items-center gap-2" style={{ background: 'var(--ink)', border: '1px solid var(--moon)' }}>
+      <input
+        type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} autoFocus
+        placeholder={`${provider} API key (write-only — never shown again)`}
+        aria-label={`${provider} API key`}
+        className="flex-1 px-2.5 py-1.5 rounded-lg text-xs outline-none" style={inputStyle}
+        onKeyDown={e => { if (e.key === 'Enter' && apiKey.trim() && !saving) submit(); }}
+      />
+      <input
+        type="text" value={label} onChange={e => setLabel(e.target.value)} placeholder="Label"
+        className="w-36 px-2.5 py-1.5 rounded-lg text-xs outline-none" style={inputStyle}
+      />
+      <button
+        onClick={submit} disabled={saving || !apiKey.trim()}
+        className="px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50"
+        style={{ background: 'var(--moon)', color: 'var(--ink)' }}
+      >
+        {saving ? <Loader2 className="animate-spin" size={12} /> : 'Save key'}
+      </button>
     </div>
   );
 }

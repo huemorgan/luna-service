@@ -68,6 +68,18 @@ async def system_catalog(db: AsyncSession) -> list[dict]:
     return [_entry_dict(m) for m in rows]
 
 
+# Providers a hosted machine is never given a key for (086: OpenRouter is
+# offered to Macs through their local bundle only). Their models stay out of
+# a hosted machine's LUNA_MODEL_CATALOG so its picker never shows a model it
+# cannot reach; the proxy gate and local bundles use the full catalog.
+LOCAL_ONLY_PROVIDERS = frozenset({"openrouter"})
+
+
+async def hosted_catalog(db: AsyncSession) -> list[dict]:
+    """system_catalog for a hosted (Fly) machine: no local-only providers."""
+    return [e for e in await system_catalog(db) if e["provider"] not in LOCAL_ONLY_PROVIDERS]
+
+
 async def cached_system_catalog(db: AsyncSession) -> list[dict]:
     """system_catalog with a short process-local TTL — for the proxy hot path."""
     global _catalog_cache
@@ -181,6 +193,17 @@ def undated_model(model: str) -> str:
     return m.group(1) if m else model
 
 
+# OpenRouter answers with a dated slug (thinkingmachines/inkling-2-mini-20261120)
+# for a request that named the undated one (086).
+_DATED_OPENROUTER = re.compile(r"^([a-z0-9._-]+/[a-z0-9._:-]+?)-(\d{8})$")
+
+
+def undated_openrouter_model(model: str) -> str:
+    """vendor/model-YYYYMMDD → vendor/model; any other id unchanged."""
+    m = _DATED_OPENROUTER.match(model)
+    return m.group(1) if m else model
+
+
 def catalog_entry(catalog: list[dict], provider: str, model: str) -> dict | None:
     """The enabled catalog entry `model` names for `provider`, or None.
 
@@ -195,6 +218,16 @@ def catalog_entry(catalog: list[dict], provider: str, model: str) -> dict | None
             continue
         if e["model"] == model or model in (e.get("aliases") or []):
             return e
+    if provider == "openrouter":
+        # Exact undated id only (a dated answer resolves to its entry); never
+        # widens to another model.
+        base = undated_openrouter_model(model)
+        if base == model:
+            return None
+        for e in catalog:
+            if e["provider"] == provider and e["model"] == base:
+                return e
+        return None
     if provider != "anthropic":
         return None
     base = undated_model(model)

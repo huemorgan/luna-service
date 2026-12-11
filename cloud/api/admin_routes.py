@@ -861,11 +861,11 @@ async def get_default_env(admin: User = Depends(require_admin)):
     """Plan 029: the env-var template every NEW machine receives. Dynamic
     per-agent values are placeholders; nothing here is a real secret."""
     from cloud.provisioning.env_manifest import default_env_manifest
-    from cloud.provisioning.model_catalog import resolve_default_heads, system_catalog
+    from cloud.provisioning.model_catalog import hosted_catalog, resolve_default_heads
 
     async with get_db_session() as db:
         cfg = await _default_image_config(db)
-        catalog = await system_catalog(db)
+        catalog = await hosted_catalog(db)
         heads = resolve_default_heads(catalog, cfg, None)
         cfg = {**cfg, "models": {"primary": heads["primary"], "fast": heads["fast"]}}
         entries = await default_env_manifest(db, cfg)
@@ -1502,7 +1502,7 @@ async def build_complete(
 
 @router.get("/machines")
 async def list_machines(admin: User = Depends(require_admin)):
-    from cloud.provisioning.model_catalog import resolve_default_heads, system_catalog
+    from cloud.provisioning.model_catalog import hosted_catalog, resolve_default_heads
 
     async with get_db_session() as db:
         agents = (await db.execute(
@@ -1519,7 +1519,7 @@ async def list_machines(admin: User = Depends(require_admin)):
         # as their own source — a top-level merge would let an image's empty
         # models block ({"primary": {}}) clobber the stored default model.
         image_config_by_version = {img.version: img.image_config or {} for img in images}
-        catalog = await system_catalog(db)
+        catalog = await hosted_catalog(db)
 
     fly_machines: list[dict] = []
     if os.environ.get("FLY_API_TOKEN"):
@@ -1571,7 +1571,7 @@ async def get_machine_env(machine_id: str, admin: User = Depends(require_admin))
     """Plan 029: the LIVE env on a machine (classified + secrets masked), plus
     any expected-but-missing keys vs the provisioning template."""
     from cloud.provisioning.env_manifest import default_env_manifest, live_machine_env
-    from cloud.provisioning.model_catalog import resolve_default_heads, system_catalog
+    from cloud.provisioning.model_catalog import hosted_catalog, resolve_default_heads
 
     async with get_db_session() as db:
         agent = (await db.execute(
@@ -1587,7 +1587,7 @@ async def get_machine_env(machine_id: str, admin: User = Depends(require_admin))
         default_cfg = await _default_image_config(db)
         img_cfg = (img.image_config if img else None) or {}
         cfg = {**default_cfg, **img_cfg}
-        catalog = await system_catalog(db)
+        catalog = await hosted_catalog(db)
         heads = resolve_default_heads(
             catalog, img_cfg, agent.config_overrides, image_defaults=default_cfg,
         )
@@ -1777,7 +1777,7 @@ async def patch_machine_models(
     """Set / clear per-agent primary or fast model override and push the
     LUNA_PRIMARY_MODEL / LUNA_FAST_MODEL + LUNA_MODEL_CATALOG env vars to the
     live machine."""
-    from cloud.provisioning.model_catalog import resolve_default_heads, system_catalog
+    from cloud.provisioning.model_catalog import hosted_catalog, resolve_default_heads
 
     ip = _client_ip(request)
     async with get_db_session() as db:
@@ -1813,7 +1813,7 @@ async def patch_machine_models(
         )).scalar_one_or_none()
         default_cfg = await _default_image_config(db)
         image_cfg = (img.image_config if img else None) or {}
-        catalog = await system_catalog(db)
+        catalog = await hosted_catalog(db)
         resolved = resolve_default_heads(
             catalog, image_cfg, agent.config_overrides, image_defaults=default_cfg,
         )
