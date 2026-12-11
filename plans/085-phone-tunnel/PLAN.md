@@ -232,3 +232,11 @@ again, revoke, and the switch at the Mac. It is skipped unless `LUNACTL` names a
   `CLOUD_TUNNEL_PUBLIC_URL`, `CLOUD_TUNNEL_SERVICE_SECRET`, `CLOUD_TUNNEL_CALLBACK_SECRET`
   on luna-service are set by hand at release; until then everything stays off.
 
+
+## Close reasons (added after going live)
+
+Through Render the websocket close codes the tunnel sends a Mac (4400 to 4409, 4503) arrive
+as 1005, so the Mac could not tell "sign in again" from "try later". The tunnel now sends
+`{"type":"bye","code":<close code>,"reason":"<short>"}` as the last text message before it
+closes an accepted Mac connection, and still closes with the same code. A Mac that knows
+`bye` uses its code; an older one ignores the message.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -19,12 +20,28 @@ async def _close_code(tunnel, token="good", hello=None) -> int:
     try:
         if hello is not None:
             await ws.send(hello)
-        await asyncio.wait_for(ws.recv(), 3)
+        said = None
+        while True:
+            said = await asyncio.wait_for(ws.recv(), 3)
     except websockets.ConnectionClosed as exc:
+        # The tunnel says why in a message before it closes, with the same code.
+        assert json.loads(said) == {"type": "bye", "code": exc.rcvd.code, "reason": exc.rcvd.reason}
         return exc.rcvd.code
     finally:
         await ws.close()
     raise AssertionError("not closed")
+
+
+async def _until_closed(mac) -> int:
+    """Reads a connected Mac's messages until the tunnel closes it; the last
+    one is the tunnel's ``bye`` with the close code."""
+    said = None
+    try:
+        while True:
+            said = await asyncio.wait_for(mac.recv(), 3)
+    except websockets.ConnectionClosed as exc:
+        assert isinstance(said, dict) and said["type"] == "bye" and said["code"] == exc.rcvd.code, said
+        return exc.rcvd.code
 
 
 async def _wsc(url, **kw):
@@ -70,9 +87,7 @@ async def test_connect_refusals(tunnel):
 async def test_second_connection_replaces_first(tunnel):
     first = await Mac.connect(tunnel)
     second = await Mac.connect(tunnel)
-    with pytest.raises(websockets.ConnectionClosed) as exc:
-        await first.recv()
-    assert exc.value.rcvd.code == 4409
+    assert await _until_closed(first) == 4409
     async with tunnel.client() as c:
         task = asyncio.create_task(c.get(f"/t/{AGENT}/home/x"))
         opened, _ = await second.recv_request()
@@ -121,9 +136,7 @@ async def test_disconnect_endpoint(tunnel):
     async with tunnel.client() as c:
         assert (await c.post(f"/devices/{AGENT}/disconnect")).json() == {"disconnected": True}
         assert (await c.post(f"/devices/{AGENT}/disconnect")).json() == {"disconnected": False}
-    with pytest.raises(websockets.ConnectionClosed) as exc:
-        await mac.recv()
-    assert exc.value.rcvd.code == 4401
+    assert await _until_closed(mac) == 4401
 
 
 async def test_events_reach_luna_service(tunnel):
@@ -334,9 +347,7 @@ async def test_interleaved_streams(tunnel):
 async def test_bad_frame_ends_the_connection(tunnel):
     mac = await Mac.connect(tunnel)
     await mac.ws.send(b"\x09\x00\x00\x00\x01")
-    with pytest.raises(websockets.ConnectionClosed) as exc:
-        await mac.recv()
-    assert exc.value.rcvd.code == 4400
+    assert await _until_closed(mac) == 4400
 
 
 # ── websockets ───────────────────────────────────────────────────────────────
