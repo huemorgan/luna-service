@@ -410,14 +410,23 @@ def create_app(settings: Settings | None = None, authorizer: Authorizer | None =
 
     # ── Mac side ─────────────────────────────────────────────────────────────
 
+    async def _bye(ws: WebSocket, code: int, reason: str = "") -> None:
+        """Close a Mac's accepted connection, saying why in a message first: a
+        proxy in front of the tunnel may drop the websocket's close code."""
+        try:
+            await ws.send_text(json.dumps({"type": "bye", "code": code, "reason": reason[:100]}))
+        except Exception:  # noqa: BLE001 - already closed
+            pass
+        try:
+            await ws.close(code=code, reason=reason[:100])
+        except Exception:  # noqa: BLE001 - already closed
+            pass
+
     async def _close(device: Device, code: int, reason: str) -> None:
         if devices.get(device.agent_id) is device:
             del devices[device.agent_id]
         device.fail_all(reason)
-        try:
-            await device.ws.close(code=code)
-        except Exception:  # noqa: BLE001 - already closed
-            pass
+        await _bye(device.ws, code, reason)
 
     def _close_code(refusal: Refusal) -> int:
         if refusal.retry:
@@ -526,7 +535,7 @@ def create_app(settings: Settings | None = None, authorizer: Authorizer | None =
             # Accept first: a close before accept is a bare HTTP 403 and the
             # Mac could not tell "sign in again" from "try later".
             await websocket.accept()
-            await websocket.close(code=_close_code(result), reason=result.code[:100])
+            await _bye(websocket, _close_code(result), result.code)
             return
         await websocket.accept()
         device = Device(result, websocket, settings)
@@ -535,16 +544,13 @@ def create_app(settings: Settings | None = None, authorizer: Authorizer | None =
             first = await asyncio.wait_for(websocket.receive_text(), settings.hello_timeout)
             msg = json.loads(first)
             if msg.get("type") != "hello" or msg.get("protocol") != PROTOCOL:
-                await websocket.close(code=CLOSE_PROTOCOL, reason="hello_expected")
+                await _bye(websocket, CLOSE_PROTOCOL, "hello_expected")
                 return
         except asyncio.TimeoutError:
-            await websocket.close(code=CLOSE_TIMEOUT, reason="hello_timeout")
+            await _bye(websocket, CLOSE_TIMEOUT, "hello_timeout")
             return
         except (ValueError, KeyError, WebSocketDisconnect, RuntimeError):
-            try:
-                await websocket.close(code=CLOSE_PROTOCOL)
-            except Exception:  # noqa: BLE001
-                pass
+            await _bye(websocket, CLOSE_PROTOCOL, "hello_expected")
             return
 
         old = devices.get(device.agent_id)
