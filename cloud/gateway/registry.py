@@ -63,6 +63,19 @@ SEED_SERVICES: list[dict] = [
         "provision_by_default": True,
     },
     {
+        # OpenRouter (086) — open models only (Inkling, Qwen 4). OpenAI-chat
+        # API under /api/v1, so the prefix lives in the upstream like OpenAI.
+        # Catalog-gated at the proxy: Claude and any model not in the catalog
+        # are refused. Not pushed to hosted machines; a Mac gets it in its
+        # local bundle (local_agents.DEFAULT_ALLOWED_SERVICES).
+        "slug": "openrouter",
+        "display_name": "OpenRouter",
+        "upstream_url": "https://openrouter.ai/api/v1",
+        "auth_style": "header:Authorization:Bearer",
+        "enabled": True,
+        "provision_by_default": False,
+    },
+    {
         # plugin-web-access honors LUNA_TAVILY_BASE_URL (007.001) and vault.connect
         # (008.991). Not provisioned by default — tenants opt in via connect /
         # plugin binding. Auth is Bearer; the proxy strips a mistaken body
@@ -223,6 +236,7 @@ KNOWN_SERVICES: dict[str, tuple[str, str, str]] = {
     "openai":         ("https://api.openai.com/v1",         "header:Authorization:Bearer", "OpenAI"),
     "moonshot":       ("https://api.moonshot.ai/v1",         "header:Authorization:Bearer", "Moonshot AI"),
     "qwen":           ("https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "header:Authorization:Bearer", "Qwen (Alibaba)"),
+    "openrouter":     ("https://openrouter.ai/api/v1",      "header:Authorization:Bearer", "OpenRouter"),
     "anthropic":      ("https://api.anthropic.com",         "header:x-api-key",            "Anthropic"),
     "elevenlabs":     ("https://api.elevenlabs.io",          "header:xi-api-key",           "ElevenLabs"),
 }

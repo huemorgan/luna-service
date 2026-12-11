@@ -26,7 +26,7 @@ from cloud.db.tenant_provisioner import (
 from cloud.gateway.local_agents import LOCAL_RUNTIME_KIND
 from cloud.gateway.provision_env import build_gateway_env
 from cloud.provisioning.image_defaults import effective_env_overrides, resolved_default_config
-from cloud.provisioning.model_catalog import resolve_default_heads, system_catalog
+from cloud.provisioning.model_catalog import hosted_catalog, resolve_default_heads
 from cloud.relay.secrets import derive_relay_secret
 from cloud.runtime.base import AgentSpec
 from cloud.runtime.docker_local import DockerLocalRuntime
@@ -158,7 +158,7 @@ async def _provision_core(
             agent_overrides=agent.config_overrides,
             revoke_existing=False,
         )
-        catalog = await system_catalog(db)
+        catalog = await hosted_catalog(db)
         # Plan 036: the admin-set default machine params apply when the image
         # didn't set its own; the image's machine block still wins per-field.
         stored_defaults = await resolved_default_config(db)

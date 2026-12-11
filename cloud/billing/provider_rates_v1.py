@@ -166,6 +166,30 @@ PROVIDER_RATES_V1: list[tuple[str, str, str, str, int, int, str]] = [
      "https://openrouter.ai/qwen/qwen3.7-flash"),
     ("qwen", "qwen3.7-flash", "cached_input_tokens", "token", 3, 500,  # $0.006/Mtok
      "https://openrouter.ai/qwen/qwen3.7-flash"),
+    # OpenRouter (086) — open models, OpenRouter ids. Retrieved 2026-12-11.
+    # Rates are the dearest upstream we let a call land on, so the vendor
+    # cost never undercounts: Inkling 2 Mini = io.net (the World pin;
+    # Darkbloom is ~4x cheaper), Inkling 2 Small = Cloudflare (no cache
+    # price published: cached input rated as input), Qwen 4 35B-A3B = the
+    # common upstream price (io.net, Alibaba, Prime Intellect, ...).
+    ("openrouter", "thinkingmachines/inkling-2-mini", "input_tokens", "token", 57, 500,  # $0.114/Mtok
+     "https://openrouter.ai/thinkingmachines/inkling-2-mini/providers"),
+    ("openrouter", "thinkingmachines/inkling-2-mini", "output_tokens", "token", 171, 400,  # $0.4275/Mtok
+     "https://openrouter.ai/thinkingmachines/inkling-2-mini/providers"),
+    ("openrouter", "thinkingmachines/inkling-2-mini", "cached_input_tokens", "token", 9, 500,  # $0.018/Mtok
+     "https://openrouter.ai/thinkingmachines/inkling-2-mini/providers"),
+    ("openrouter", "thinkingmachines/inkling-2-small", "input_tokens", "token", 3, 20,  # $0.15/Mtok
+     "https://openrouter.ai/thinkingmachines"),
+    ("openrouter", "thinkingmachines/inkling-2-small", "output_tokens", "token", 1, 2,  # $0.50/Mtok
+     "https://openrouter.ai/thinkingmachines"),
+    ("openrouter", "thinkingmachines/inkling-2-small", "cached_input_tokens", "token", 3, 20,
+     "https://openrouter.ai/thinkingmachines"),
+    ("openrouter", "qwen/qwen4-35b-a3b", "input_tokens", "token", 3, 50,  # $0.06/Mtok
+     "https://openrouter.ai/qwen/qwen4-35b-a3b/providers"),
+    ("openrouter", "qwen/qwen4-35b-a3b", "output_tokens", "token", 9, 25,  # $0.36/Mtok
+     "https://openrouter.ai/qwen/qwen4-35b-a3b/providers"),
+    ("openrouter", "qwen/qwen4-35b-a3b", "cached_input_tokens", "token", 3, 1000,  # $0.003/Mtok
+     "https://openrouter.ai/qwen/qwen4-35b-a3b/providers"),
     # Image generation (041). Gemini bills output images as IMAGE-modality
     # candidate tokens (flash: 1290 tok ≈ $0.039/image; 3-pro: 1120 tok ≈
     # $0.134 at 1K/2K, 2000 tok ≈ $0.24 at 4K); text + thinking output is a

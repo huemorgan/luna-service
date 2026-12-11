@@ -43,7 +43,31 @@ _client: httpx.AsyncClient | None = None
 
 # Plan 018: managed requests to these services are gated on the model catalog.
 # service_slug == provider for both. Other services (e.g. composio) are not gated.
-_MODEL_GATED_PROVIDERS = {"anthropic", "openai", "xai", "moonshot", "gemini"}
+_MODEL_GATED_PROVIDERS = {"anthropic", "openai", "xai", "moonshot", "gemini", "openrouter"}
+
+# Plan 086: OpenRouter fronts hundreds of models (Claude included) and picks
+# one itself when a request names none, or names a fallback list in `models`.
+# A managed OpenRouter call must name exactly one model, which the catalog
+# gate then checks.
+_SINGLE_MODEL_PROVIDERS = {"openrouter"}
+
+
+def _unpinned_model_reason(body: bytes) -> str | None:
+    """Why a managed request to a single-model provider is refused, or None."""
+    if not body:
+        return None
+    try:
+        data = json.loads(body)
+    except (ValueError, TypeError):
+        return "Request body must be JSON"
+    if not isinstance(data, dict):
+        return "Request body must be a JSON object"
+    if "models" in data:
+        return "Model fallback lists ('models') are not supported; name one model"
+    model = data.get("model")
+    if not isinstance(model, str) or not model:
+        return "Name a model ('model') from this workspace's catalog"
+    return None
 
 # Status codes that trigger a fallback to the next pool key (managed flow only).
 _FALLBACK_STATUSES = (401, 403, 429)
@@ -632,6 +656,17 @@ async def _proxy_request(
             # resolve. Only LLM providers are gated; non-LLM services and
             # bodyless/GET paths skip.
             catalog = None
+            if service_slug in _SINGLE_MODEL_PROVIDERS and request.method.upper() == "POST":
+                reason = _unpinned_model_reason(body)
+                if reason is not None:
+                    await record_usage(
+                        agent_id=agent_id, service_slug=service_slug, billable=False,
+                        key_id=None, status_code=400, input_tokens=0, output_tokens=0,
+                    )
+                    return JSONResponse(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        content={"error": {"type": "invalid_request", "message": reason}},
+                    )
             if service_slug in _MODEL_GATED_PROVIDERS:
                 model = _requested_model(body)
                 if model is not None:

@@ -504,13 +504,17 @@ _COLLECTORS = {
     # Qwen (DashScope compatible-mode) is OpenAI-compatible; cached input
     # arrives as prompt_tokens_details.cached_tokens like OpenAI's.
     "qwen.chat": OpenAIChatCollector,
+    # OpenRouter (086) is OpenAI-compatible; usage rides the final stream
+    # chunk, cached input in prompt_tokens_details.cached_tokens.
+    "openrouter.chat": OpenAIChatCollector,
     "gemini.generate": GeminiGenerateCollector,
     "openai.images": OpenAIImagesCollector,
     "openai.realtime_mint": OpenAIRealtimeMintCollector,
 }
 
 # Adapters speaking the OpenAI chat protocol (usage shape + stream_options).
-_OPENAI_CHAT_COMPAT = ("openai.chat", "xai.chat", "gemini.chat", "moonshot.chat", "qwen.chat")
+_OPENAI_CHAT_COMPAT = ("openai.chat", "xai.chat", "gemini.chat", "moonshot.chat", "qwen.chat",
+                       "openrouter.chat")
 
 
 def make_collector(adapter: str, content_type: str) -> UsageCollector:

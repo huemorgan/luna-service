@@ -77,7 +77,7 @@ async def test_provision_core_applies_stored_default_env(db_engine, account, sam
         patch.object(wf, "get_db_session", _sess),
         patch.object(wf, "provision_tenant_database", _fake_provision_db),
         patch.object(wf, "_get_runtime", lambda: _FakeRuntime()),
-        patch.object(wf, "system_catalog", _fake_catalog),
+        patch.object(wf, "hosted_catalog", _fake_catalog),
         patch.object(wf, "resolved_default_config", _fake_defaults),
         patch.object(wf, "resolve_default_heads",
                      lambda *a, **k: {"primary": "anthropic:x", "fast": "anthropic:y"}),

@@ -34,7 +34,7 @@ EXPECTED_DEFAULTS = {
     "enforcement": "enforce",
     "overdraft_floor_credits": 0,
     "honor_direct_context": False,
-    "allowed_services": ["anthropic", "openai", "xai", "moonshot", "qwen"],
+    "allowed_services": ["anthropic", "openai", "xai", "moonshot", "qwen", "openrouter"],
     "monthly_request_cap": 20000,
     "rate_limit_per_minute": 180,
     "rate_limit_burst": 40,

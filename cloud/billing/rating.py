@@ -174,7 +174,14 @@ def _rate_for(
     falls back to the rate of its undated base and vice versa (upstream may
     report claude-x-YYYYMMDD for a model rated as claude-x, or the reverse)."""
     rate = rates.get((provider, model, dimension))
-    if rate is not None or provider != "anthropic":
+    if rate is not None:
+        return rate
+    if provider == "openrouter":
+        from cloud.provisioning.model_catalog import undated_openrouter_model
+
+        base = undated_openrouter_model(model)
+        return rates.get((provider, base, dimension)) if base != model else None
+    if provider != "anthropic":
         return rate
     from cloud.provisioning.model_catalog import undated_model
 

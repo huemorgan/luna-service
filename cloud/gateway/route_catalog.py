@@ -67,6 +67,11 @@ _CATALOG: dict[tuple[str, str, str], RouteClass] = {
     ("qwen", "POST", "/chat/completions"): _billed("qwen.chat", "llm_call"),
     ("qwen", "GET", "/models"): _FREE,
     ("qwen", "GET", "/models/*"): _FREE,
+    # OpenRouter (086): open models only — the proxy gates the model on the
+    # catalog, so only cataloged open models reach this billed row.
+    ("openrouter", "POST", "/chat/completions"): _billed("openrouter.chat", "llm_call"),
+    ("openrouter", "GET", "/models"): _FREE,
+    ("openrouter", "GET", "/models/*"): _FREE,
     # Image generation (041). Gemini rows are explicit per model — a /models/*
     # wildcard would also swallow :countTokens / :streamGenerateContent and
     # arbitrary text models, which must stay deny-by-default. The model is in
