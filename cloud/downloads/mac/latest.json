@@ -1,12 +1,12 @@
 {
   "name": "Luna Local",
-  "version": "0.00.036",
+  "version": "0.00.038",
   "app_version": "0.1.14",
-  "build": "20261211.1549",
-  "runtime": "0.92.061-e20a0dab-e884cbd5",
-  "file": "Luna-Local-0.00.036-1549-arm64.dmg",
-  "sha256": "284c722efa1f96b4cac8c387c5d80eb0ad0ca55e917f4348f3b711f01e8881a9",
-  "size": 33010243,
+  "build": "20261212.0455",
+  "runtime": "0.92.061-369def3f-8030f5a5",
+  "file": "Luna-Local-0.00.038-0455-arm64.dmg",
+  "sha256": "5cf8b5eb4fc9551010e77a1dc0accf72757e2ac3c507b47ea5e4176d95294fa5",
+  "size": 33423202,
   "signed": "Apple Development, team 86K9B3CD74, not notarized",
-  "published_at": "2026-12-11T17:22:17Z"
+  "published_at": "2026-12-12T08:05:12Z"
 }
